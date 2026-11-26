@@ -1,0 +1,5 @@
+{
+  "baseline": {},
+  "soft-steps-15": {"soft_steps": 15},
+  "no-reasoning-tail": {"reasoning_tail": 0}
+}

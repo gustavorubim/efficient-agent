@@ -1,0 +1,20 @@
+# Merge into ~/.deepagents/config.toml
+
+[models]
+default = "openrouter:deepseek/deepseek-v4.1-flash-1017"
+
+[models.providers.openrouter.params]
+reasoning = { effort = "max" }   # the study used "max"
+timeout = 900000                 # milliseconds; the default cut off model calls longer than about 10 seconds
+
+[interpreter]
+enable_interpreter = false       # the js_eval tool made this model take minutes to start answering
+
+[agents]
+default = "efficient"
+
+[extensions]
+enabled = true
+
+[warnings]
+suppress = ["tavily"]            # the extension brings its own web_search

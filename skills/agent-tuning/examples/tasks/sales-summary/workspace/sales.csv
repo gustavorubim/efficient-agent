@@ -1,0 +1,7 @@
+region,product,units,unit_price
+North,widget,10,2.50
+South,widget,4,2.50
+North,gadget,1,19.99
+East,gadget,3,19.99
+South,gizmo,7,8.00
+East,widget,2,2.50

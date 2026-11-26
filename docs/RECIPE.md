@@ -1,0 +1,205 @@
+# Recipe for a token-efficient agent
+
+What this study learned about making an agent cheap in tokens without solving fewer tasks, and the
+standalone agent that applies it: `efficient_deep_agent.py`.
+
+All numbers are from `deepseek/deepseek-v4.1-flash-1017` at max reasoning effort with internet lookups
+blocked. Differences of tens of percent in tokens are real; pass-rate differences of a task or two are not.
+
+## The one idea
+
+An agent re-sends its whole conversation on every model call. So
+
+    tokens  ≈  (number of model calls)  ×  (average conversation size)
+
+and everything below reduces one of the two factors. Stock Deep Agents is not expensive because any single
+request is large (its first request is 3.2K tokens, the smallest of the harnesses compared); it is
+expensive because it makes about twice as many calls as the others.
+
+## Versions
+
+- **v5**: economy prompt, four tools, past reasoning dropped, step reminder. The first three-trial study.
+- **v6**: keeps a 600-character tail of each reasoning block, adds "decide once", a reminder that is safe
+  for multi-part work, a 150-call cap and compaction. The core that all four studies measured.
+- **v7** (the current file): v6 plus opt-in tool packs (web, documents, delegate), a `verify` command,
+  `AGENTS.md` loading, skills, token accounting and transcripts. With no packs enabled it sends the same
+  request as v6 apart from one sentence about the final message.
+
+## Results
+
+**Main study: 32 tasks × 3 trials** (26 small coding tasks, 6 SWE-bench sympy issues)
+
+| Harness | Solved | Tokens / task | vs stock (paired, 95% interval) | Cost / task | Calls / task |
+|---|---|---|---|---|---|
+| deepagents (stock) | 91/96 | 404K | 1.00× | $0.0192 | 19.2 |
+| deepagents-tuned (v5) | 92/96 | 77K | 0.23× (0.19–0.28) | $0.0122 | 9.7 |
+| **deepagents-tuned-v6** | 90/96 | **68K** | **0.21×** (0.16–0.26) | **$0.0074** | 8.7 |
+| codex | 91/96 | 159K | 0.63× (0.47–0.82) | $0.0159 | 7.0 |
+| omp | 92/96 | 167K | 0.61× | $0.0094 | 9.0 |
+| copilot | 93/96 | 258K | 0.78× | $0.0178 | 10.6 |
+| claude-code | 92/96 | 358K | 0.94× (0.74–1.15) | $0.0183 | 11.1 |
+
+On the sympy issues alone, v6 solved 13/18 at 244K tokens and $0.022; the others solved 13–15 of 18 at
+266K–1,453K and $0.026–$0.052. v6 is the first version that is cheapest in dollars as well as tokens:
+v5 produced 6.3K reasoning tokens per task, v6 2.7K.
+
+**Extended study: 10 tasks the agent was never tuned on**, half of them not coding
+
+| Harness | Solved | Tokens / task | Cost / task |
+|---|---|---|---|
+| deepagents (stock) | 9/10 | 418K | $0.0261 |
+| deepagents-tuned (v5), 2 trials | 20/20 | 123K | $0.0249 |
+| deepagents-tuned-v6, 2 trials | 20/20 | 91K | $0.0144 |
+| **deepagents-v7**, no packs, 2 trials | 20/20 | **88K** | $0.0144 |
+| deepagents-adk (v6 on Google ADK), 2 trials | 18/20 | 75K | $0.0135 |
+| dcode (LangChain's CLI), 2 trials | 19/20 | 342K | $0.0219 |
+| dcode + recipe extension, 2 trials | 20/20 | 173K | $0.0158 |
+| codex | 9/10 | 234K | $0.0395 |
+| omp | 10/10 | 254K | $0.0202 |
+| copilot | 10/10 | 416K | $0.0445 |
+| claude-code | 10/10 | 434K | $0.0312 |
+
+**Knowledge-work study: 5 tasks on office files × 2 trials** (PDF contracts, an Excel budget, a board
+pack across PowerPoint, Word and Excel, Word policies with a CSV of claims, saved HTML pages)
+
+| Harness | Solved | Tokens / task | vs stock | Cost / task |
+|---|---|---|---|---|
+| deepagents (stock) | 10/10 | 190K | 1.00× | $0.0136 |
+| deepagents-tuned-v6 | 10/10 | 88K | 0.40× | $0.0082 |
+| deepagents-v7, no packs | 9/10 | 87K | 0.37× | $0.0085 |
+| **deepagents-v7, docs pack** | 10/10 | **81K** | 0.38× | $0.0082 |
+| dcode | 10/10 | 188K | 0.93× | $0.0130 |
+| dcode + recipe extension | 10/10 | 133K | 0.66× | $0.0094 |
+| codex | 10/10 | 141K | 0.74× | $0.0148 |
+| omp | 10/10 | 174K | 0.89× | $0.0127 |
+| copilot | 10/10 | 250K | 1.24× | $0.0180 |
+| claude-code | 10/10 | 384K | 1.91× | $0.0266 |
+
+The lead is smaller here (0.4× instead of 0.2×) because these tasks are short for every harness: there
+are fewer wasted steps to remove.
+
+**Marathon: several assignments in one conversation, 3 trials**
+
+| Harness | 3 assignments: passed / tokens | 6 assignments: passed / tokens / cost |
+|---|---|---|
+| deepagents (stock) | 9/9, 787K | 18/18, 4.6M, $0.131 |
+| **deepagents-tuned-v6** | 8/9, 186K | 17/18, **0.88M**, **$0.060** |
+| v6 without compaction | 9/9, 119K | 17/18, 0.81M, $0.059 |
+| omp | 9/9, 376K | 18/18, 2.9M, $0.137 |
+| copilot | 9/9, 379K | 18/18, 3.8M, $0.208 |
+| claude-code | 9/9, 624K | 18/18, 4.0M, $0.164 |
+| codex | 9/9, 337K | 16/18, 5.9M, $0.311 |
+
+Two things to take from this. The token gap widens with session length (a fifth of stock on six
+assignments). And the tuned agent is slightly less reliable here: in 3 of 12 sessions it reported an
+assignment done that a hidden test rejected. "Verify once, then stop" buys the tokens and costs this.
+Compaction made no measurable difference at this length.
+
+## Techniques, with what each is worth
+
+Measured by switching one technique off (six small tasks × 2 runs, all solved in every variant):
+
+| Technique | Tokens without it | What it reduces |
+|---|---|---|
+| 1. A short system prompt about economy | **4.0×** | calls (17.7 vs 7.8) and reasoning volume (5×) |
+| 2. Four tools with one-line descriptions | 1.4× | conversation size: 1.4K vs 3.7K tokens of fixed prompt on every call |
+| 3. Trimming past reasoning | no effect on small tasks; see below | conversation size on hard tasks |
+| 4. A step reminder | not ablated; one hard issue went 1.67M → 327K tokens | calls after the task is already solved |
+| 5. "Decide once" + reasoning tail (v6) | v5 → v6: 123K → 91K tokens, 12.8K → 5.1K reasoning (extended set) | repeated deliberation |
+| 6. Clipped shell output, forgiving paths | not ablated; removed 2–3 wasted turns per run in transcripts | both |
+
+### 1. The system prompt
+
+Stock Deep Agents ships none. With no guidance the model takes one small step at a time, re-verifies, and
+thinks at length about what to do next. About 300 words are enough. The rules, most of which appear in some
+form in the efficient CLIs:
+
+- **Act, don't narrate.** No plans or recaps between tool calls. (omp, Codex)
+- **Batch.** All independent tool calls in one turn; chain shell commands with `&&`. Codex averages 1.78
+  tool calls per model call and makes the fewest calls of any harness; stock Deep Agents averages 1.12.
+- **Look before you read.** Search, then read only the relevant region; never re-read. (omp, Codex)
+- **Keep output short.** Narrowest command, quiet flags, pipe through `tail`. (Copilot)
+- **Decide once.** State a decision in one line and do not reopen it.
+- **Verify once, then stop.** (omp: "run the narrowest check that exercises the change, once".)
+- **Stay inside the project.** Without this the model goes looking for existing answers: on SWE-bench
+  issues every CLI fetched the upstream fix from GitHub; with the network blocked the model searched the
+  disk for other copies of the library, and on one task for the hidden tests.
+- **Final message:** the answer if a question was asked, otherwise two sentences.
+
+Say where the shell starts and how paths work, so the model does not spend a call on `pwd`.
+
+The same rules transfer. Appended to LangChain's own CLI as an `AGENTS.md`, together with the reasoning
+trim and step reminder as an extension, they cut `dcode`'s tokens to 0.55× and 0.66× on two task sets.
+Ported to Google ADK they gave the same cost as on Deep Agents.
+
+### 2. A small, stable tool set
+
+Every tool definition is re-sent on every call. First-request sizes: this agent 1.5K tokens, stock Deep
+Agents 3.2K, omp 8.2K, `dcode` 8.9K, Codex 9.4K, Copilot 11.6K, Claude Code 12.2K. The tuned agent keeps
+four tools with one-line descriptions; search, listing and deletion go through the shell.
+
+Extra tools are packs, off unless asked for. Each follows one rule: **return little, let the caller ask
+for less, and save the rest to a file the shell can search.** `web_fetch` and `read_document` return only
+the passages matching `find`, or a window, and write the full text under `.agent_cache/`.
+
+What the document pack was worth: 87K → 81K tokens on the office-file tasks, which is inside the noise.
+The model reads PDF, Excel and PowerPoint competently through Python when the libraries are installed.
+A first version of the tool, without glob support, was no better than no tool at all, because the agent
+called it once per file; converting many files in one call fixed that.
+
+Keep the prefix identical across runs (no timestamps or run-specific text early) so the provider's cache
+serves it.
+
+### 3 and 5. Past reasoning: trim it, do not drop it
+
+Stock Deep Agents, omp, Claude Code and ADK re-send every past reasoning block in full; Copilot and Codex
+mostly do not. A 15K-token reasoning burst at step 5 of a 25-step task is re-sent 20 times.
+
+Version 5 dropped past reasoning entirely. That cut tokens but had a cost that only showed on harder
+tasks: with no trace of what it had already concluded, the model re-derived the same doubt on every step.
+On one document task it had the right answers by step 9, then rewrote the same file seven times, flipping
+one answer back and forth, and produced 71K reasoning tokens where Codex produced 10K.
+
+Version 6 keeps the last 600 characters of each block (where the conclusion is) and adds the "decide once"
+rule. Reasoning output fell by more than half on both task sets where the two were compared, and cost with it.
+
+Providers that validate earlier reasoning blocks (Anthropic extended thinking) need `reasoning_tail=None`.
+
+### 4. A step reminder
+
+A model that already has a working answer often keeps going: on one sympy issue the fix was in place at
+step 28 and the agent ran to step 73 re-testing it. After 25 model calls the agent is reminded to give its
+answer if the work is done, and otherwise to continue only on what is unfinished; at 150 calls it is
+stopped. The reminder is appended to the request only, so the cached conversation prefix is unaffected.
+
+### 6. Bounded output, forgiving paths, compaction
+
+- Shell output over 6,000 characters is clipped to its head and tail with a note saying how much was dropped.
+- Models guess absolute paths (`/app/...`, `/home/user/...`) or copy one from `pwd`. Rejecting them costs a
+  failed call, a `pwd` call and a retry; the backend resolves them to the project file instead.
+- Past 30K tokens of conversation, old tool output is cleared in one batch, keeping the six latest results.
+  With three trials on the marathon it neither helped nor hurt.
+
+### 7. Reliability features (v7, built but not benchmarked)
+
+- **`verify`**: a command that defines "done". If it fails after the agent stops, the end of its output is
+  handed back, up to two times. This is the direct answer to the marathon misses, where the agent stopped
+  on work a test would have rejected.
+- **`delegate`**: a helper agent with a fresh context for bulk reading; only its answer comes back.
+- **`AGENTS.md`** in the project root is appended to the system prompt; **skills** load on demand.
+
+## What is not established
+
+- **`verify`, `delegate`, web tools, skills.** Built and tried by hand; no benchmark numbers. The web tools
+  cannot be benchmarked with the network blocked.
+- **v7 on the main study and the marathon.** Those measured v6. v7 without packs was measured on the
+  extended and knowledge sets only.
+- **Sessions beyond about 100 model calls.**
+- **Other models.** Everything here is one small model. A stronger model may need less of the prompt.
+- **Not tried:** a model-controlled output cap on the shell tool (Codex).
+
+## Using it
+
+See `2-bespoke-agent.md` (the agent as it is, or as a base for your own), `1-deep-agents-code-cli.md`
+(inside LangChain's `dcode` CLI), `3-adk-port.md` (Google ADK) and `../skills/agent-tuning/` (re-tuning for
+other tasks) in this package.
