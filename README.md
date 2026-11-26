@@ -55,6 +55,7 @@ tens of percent are real; pass-rate differences of a task or two are not.
 |---|---|---|---|
 | Deep Agents, stock | 91/96 | 404K | $0.0192 |
 | **This agent (v6 core)** | 90/96 | **68K** | **$0.0074** |
+| ADK port | 93/96 | 61K | $0.0068 |
 | Codex CLI | 91/96 | 159K | $0.0159 |
 | omp | 92/96 | 167K | $0.0094 |
 | Copilot CLI | 93/96 | 258K | $0.0178 |
@@ -78,6 +79,7 @@ tens of percent are real; pass-rate differences of a task or two are not.
 | Deep Agents, stock | 10/10 | 190K | $0.0136 |
 | **This agent, `--tools docs`** | 10/10 | **81K** | $0.0082 |
 | This agent, no packs | 9/10 | 87K | $0.0085 |
+| ADK port | 9/10 | 81K | $0.0079 |
 | `dcode`, stock | 10/10 | 188K | $0.0130 |
 | `dcode` + this recipe | 10/10 | 133K | $0.0094 |
 | Codex CLI / omp / Copilot CLI / Claude Code | 10/10 each | 141K / 174K / 250K / 384K | $0.013–$0.027 |
@@ -88,6 +90,7 @@ tens of percent are real; pass-rate differences of a task or two are not.
 |---|---|---|---|
 | Deep Agents, stock | 18/18 | 4.6M | $0.131 |
 | **This agent (v6 core)** | 17/18 | **0.88M** | **$0.060** |
+| ADK port | 18/18 | 0.69M | $0.063 |
 | omp | 18/18 | 2.9M | $0.137 |
 | Copilot CLI | 18/18 | 3.8M | $0.208 |
 | Claude Code | 18/18 | 4.0M | $0.164 |

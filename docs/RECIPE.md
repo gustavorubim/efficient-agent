@@ -34,6 +34,7 @@ expensive because it makes about twice as many calls as the others.
 | deepagents (stock) | 91/96 | 404K | 1.00× | $0.0192 | 19.2 |
 | deepagents-tuned (v5) | 92/96 | 77K | 0.23× (0.19–0.28) | $0.0122 | 9.7 |
 | **deepagents-tuned-v6** | 90/96 | **68K** | **0.21×** (0.16–0.26) | **$0.0074** | 8.7 |
+| deepagents-adk (v6 on Google ADK) | 93/96 | 61K | 0.19× (0.14–0.25) | $0.0068 | 8.2 |
 | codex | 91/96 | 159K | 0.63× (0.47–0.82) | $0.0159 | 7.0 |
 | omp | 92/96 | 167K | 0.61× | $0.0094 | 9.0 |
 | copilot | 93/96 | 258K | 0.78× | $0.0178 | 10.6 |
@@ -68,6 +69,7 @@ pack across PowerPoint, Word and Excel, Word policies with a CSV of claims, save
 | deepagents-tuned-v6 | 10/10 | 88K | 0.40× | $0.0082 |
 | deepagents-v7, no packs | 9/10 | 87K | 0.37× | $0.0085 |
 | **deepagents-v7, docs pack** | 10/10 | **81K** | 0.38× | $0.0082 |
+| deepagents-adk (v6 on Google ADK) | 9/10 | 81K | 0.39× | $0.0079 |
 | dcode | 10/10 | 188K | 0.93× | $0.0130 |
 | dcode + recipe extension | 10/10 | 133K | 0.66× | $0.0094 |
 | codex | 10/10 | 141K | 0.74× | $0.0148 |
@@ -85,6 +87,7 @@ are fewer wasted steps to remove.
 | deepagents (stock) | 9/9, 787K | 18/18, 4.6M, $0.131 |
 | **deepagents-tuned-v6** | 8/9, 186K | 17/18, **0.88M**, **$0.060** |
 | v6 without compaction | 9/9, 119K | 17/18, 0.81M, $0.059 |
+| deepagents-adk (v6 on Google ADK) | 9/9, 144K | 18/18, 0.69M, $0.063 |
 | omp | 9/9, 376K | 18/18, 2.9M, $0.137 |
 | copilot | 9/9, 379K | 18/18, 3.8M, $0.208 |
 | claude-code | 9/9, 624K | 18/18, 4.0M, $0.164 |
@@ -147,7 +150,8 @@ Say where the shell starts and how paths work, so the model does not spend a cal
 
 The same rules transfer. Appended to LangChain's own CLI as an `AGENTS.md`, together with the reasoning
 trim and step reminder as an extension, they cut `dcode`'s tokens to 0.55× and 0.66× on two task sets.
-Ported to Google ADK they gave the same cost as on Deep Agents.
+Ported to Google ADK they gave the same or slightly lower cost than on Deep Agents on all four task sets
+(0.90× the tokens of v6 on the main study, interval 0.81–1.00), with no loss in tasks solved.
 
 ### 2. A small, stable tool set
 

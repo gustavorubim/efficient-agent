@@ -27,21 +27,34 @@ The model is reached through ADK's LiteLLM wrapper, so any OpenAI-compatible end
 
 ## Measured
 
-Extended task set (10 tasks, half not coding), two trials each, same model and effort:
+All four task sets, same model and effort, against the Deep Agents agent it was ported from (v6) and
+stock Deep Agents:
 
-| Agent | Solved | Tokens / task | Cost / task | Model calls / task |
-|---|---|---|---|---|
-| Deep Agents, tuned v6 | 20/20 | 91K | $0.0144 | 11.3 |
-| ADK port | 18/20 | 75K | $0.0135 | 10.2 |
+| Task set | Stock Deep Agents | Tuned v6 (Deep Agents) | ADK port |
+|---|---|---|---|
+| Coding, 32 tasks × 3 | 91/96, 404K | 90/96, 68K | **93/96, 61K** |
+| ... the 6 sympy issues in it | 13/18, 1,453K | 13/18, 244K | 15/18, 220K |
+| Mixed unseen work, 10 tasks × 2 | 9/10, 418K | 20/20, 91K | 18/20, 75K |
+| Knowledge work, 5 tasks × 2 | 10/10, 190K | 10/10, 88K | 9/10, 81K |
+| Three assignments in one session × 3 | 9/9, 787K | 8/9, 186K | 9/9, 144K |
+| Six assignments in one session × 3 | 18/18, 4.6M | 17/18, 0.88M | 18/18, 0.69M |
 
-With two trials, neither the two missed tasks (both wrong answers, not crashes) nor the 18% token
-difference is a reliable difference. Read it as: the recipe carries over to another framework at about the
-same cost.
+(solved, tokens per task or per session)
+
+On the coding study the port used 0.19× the tokens of stock Deep Agents (95% interval 0.14–0.25) and
+0.90× those of v6 (0.81–1.00), at $0.0068 a task against $0.0074. It is consistently a little cheaper
+than v6 and no less reliable: every pass-rate difference here is within a task or two, which is noise.
+Its three coding failures were all the same sympy issue. No run fetched an answer from outside, and none
+had a model-call error.
+
+There is no stock ADK baseline: this says the recipe carries over to ADK, not how much it saves
+relative to ADK's defaults.
 
 ## Not verified
 
-- Compaction, the step reminder and the hard stop were checked offline with synthetic conversations; no
-  measured task ran long enough to trigger them.
+- The hard stop at 150 calls was checked offline with a synthetic conversation only. Compaction and the
+  step reminder were exercised by the six-assignment sessions (34 model calls, 0.7M tokens each), but
+  their separate effect was not isolated.
 - Run directly against OpenRouter it was tried on one small task only; the measurements above went
   through this repository's metering proxy.
 - The tool packs (web, documents, delegate), the `verify` command and token accounting from the Deep Agents
