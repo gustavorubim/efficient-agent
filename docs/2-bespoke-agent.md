@@ -89,8 +89,9 @@ agent = build_agent(".", tools="web", search_fn=my_search)
 ### Make "done" mechanical
 
 When there is a command that defines success, pass it. If it fails after the agent stops, the end of its
-output goes back to the agent, up to `verify_rounds` times. This is the single most useful reliability
-feature for unattended runs.
+output goes back to the agent, up to `verify_rounds` times. Use a check whose output says what is
+wrong: in the one benchmark of this feature the check reported only pass or fail, and the agent fixed one
+failure in three with it (see RECIPE.md). `run()` returns `verified` so the caller can tell.
 
 ```python
 run("Implement the parser described in SPEC.md", cwd=".", verify="pytest -q tests/", verify_rounds=2)

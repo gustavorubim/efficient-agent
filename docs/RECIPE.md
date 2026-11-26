@@ -95,6 +95,23 @@ assignments). And the tuned agent is slightly less reliable here: in 3 of 12 ses
 assignment done that a hidden test rejected. "Verify once, then stop" buys the tokens and costs this.
 Compaction made no measurable difference at this length.
 
+**Marathon with the `verify` gate** (v7; the check runs the hidden tests on a copy of the workspace and
+reports only which assignments pass, like a CI status; the other harnesses get no such signal)
+
+| Variant | 3 assignments: sessions / assignments / tokens | 6 assignments: sessions / assignments / tokens / cost |
+|---|---|---|
+| v7, no gate, 3 trials | 3/3, 9/9, 158K | 1/3, 16/18, 0.89M, $0.063 |
+| v7 + `verify`, 8 trials | 7/8, 22/24, 167K | 6/8, 46/48, 0.91M, $0.068 |
+
+The gate did not close the gap. In 16 gated sessions the agent's first stop already passed in 12, so the
+gate had nothing to do. It fired in four. Once it recovered the failing assignment. Twice it was told
+"finance: FAIL" or "ledger: FAIL" two times running, could not find the fault from that alone, and ended
+still failing after spending 1.7M and 1.1M tokens (about double a normal session). Once it could not
+resume at all, which exposed a bug now fixed (see 7 below). A check that only says pass or fail is weak
+feedback; a check whose output says what is wrong should do better, and that was not measured because
+showing test output here would have leaked the answers. With these counts, 46/48 against 16/18 or v6's
+17/18 is not a reliable difference.
+
 ## Techniques, with what each is worth
 
 Measured by switching one technique off (six small tasks × 2 runs, all solved in every variant):
@@ -180,20 +197,28 @@ stopped. The reminder is appended to the request only, so the cached conversatio
 - Past 30K tokens of conversation, old tool output is cleared in one batch, keeping the six latest results.
   With three trials on the marathon it neither helped nor hurt.
 
-### 7. Reliability features (v7, built but not benchmarked)
+### 7. Reliability features (v7)
 
 - **`verify`**: a command that defines "done". If it fails after the agent stops, the end of its output is
-  handed back, up to two times. This is the direct answer to the marathon misses, where the agent stopped
-  on work a test would have rejected.
+  handed back, up to two times. Measured on the marathon (table above): it recovered one of three failing
+  sessions it was given a fair chance at, and cost up to double the tokens when it could not. Give it a
+  check whose output explains the failure.
+- **Malformed tool calls are retried.** This model occasionally emits tool arguments that are not valid
+  JSON. Deep Agents then finds no runnable call and ends the run as if finished, with an empty final
+  message; this happened in 1 of 28 marathon sessions and in a few earlier runs, stock agent included.
+  The agent now repeats the request, up to twice.
 - **`delegate`**: a helper agent with a fresh context for bulk reading; only its answer comes back.
 - **`AGENTS.md`** in the project root is appended to the system prompt; **skills** load on demand.
 
 ## What is not established
 
-- **`verify`, `delegate`, web tools, skills.** Built and tried by hand; no benchmark numbers. The web tools
+- **`delegate`, web tools, skills.** Built and tried by hand; no benchmark numbers. The web tools
   cannot be benchmarked with the network blocked.
-- **v7 on the main study and the marathon.** Those measured v6. v7 without packs was measured on the
-  extended and knowledge sets only.
+- **`verify` with an informative check.** Only a bare pass/fail check was measured.
+- **The malformed-call retry.** Unit-tested; ten sessions ran with it without incident, but the fault is
+  too rare to say it was exercised.
+- **v7 on the main study.** That measured v6. v7 without packs was measured on the extended and
+  knowledge sets and the marathon.
 - **Sessions beyond about 100 model calls.**
 - **Other models.** Everything here is one small model. A stronger model may need less of the prompt.
 - **Not tried:** a model-controlled output cap on the shell tool (Codex).

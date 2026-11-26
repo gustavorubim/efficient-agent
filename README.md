@@ -98,14 +98,20 @@ tens of percent are real; pass-rate differences of a task or two are not.
 - **Long sessions cost a little reliability.** Across twelve multi-assignment sessions (three or six
   assignments each, with and without compaction) the agent missed one assignment in three of them, each
   time reporting it as done when a hidden test disagreed. The other
-  harnesses spent three to seven times the tokens and missed almost nothing. If you have a check, pass it as
-  `--verify`; that path is built and works on small cases but was not part of these measurements.
+  harnesses spent three to seven times the tokens and missed almost nothing.
+- **`--verify` helps only as much as the check explains.** Measured on the same long sessions with a check
+  that reported nothing but which assignments pass: 46 of 48 assignments passed with it, 16 of 18 without,
+  which is not a reliable difference. The check was needed in four of 16 sessions and rescued one; in two
+  the agent could not find the fault from "FAIL" alone and used about double the tokens trying. Use a
+  check whose output says what is wrong.
 - **The document tool is a convenience, not a saving.** With Python libraries for those formats installed,
   the agent did about as well through the shell (87K tokens against 81K, inside the noise). It matters when
   those libraries are not there.
 - **Web tools are tested by hand only.** The benchmark blocks the network. `web_search` uses a keyless
   backend that fails intermittently; plug in your own with `search_fn=` for real use.
 - **`delegate`, skills and `AGENTS.md` loading are built and smoke-tested, not measured.**
+- **Malformed tool calls are retried.** This model sometimes emits tool arguments that are not valid JSON,
+  which made Deep Agents end the run early with an empty answer. The agent now asks again, up to twice.
 - **One model.** Every number is from one small model. Re-measure after switching (the tuning skill does this).
 - **`dcode` cannot be made as lean as the standalone agent**: its base prompt and tool definitions are fixed
   at about 9K tokens per call, against 1.5K here.

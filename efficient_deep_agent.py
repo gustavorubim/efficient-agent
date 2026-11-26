@@ -230,6 +230,42 @@ class StepBudget(AgentMiddleware):
         return await handler(self._with_note(request))
 
 
+class RetryMalformed(AgentMiddleware):
+    """Ask again when the model's only tool call has arguments that are not valid JSON.
+
+    Small models occasionally emit a truncated or doubled argument string. The framework then finds no
+    runnable tool call and ends the run as if the agent had finished, with the work half done and an
+    empty final message; the broken call also stays in the conversation, and the provider rejects the
+    next request that carries it. Retrying the same request keeps the broken call out of the history.
+    """
+
+    def __init__(self, retries: int = 2):
+        super().__init__()
+        self.retries = retries
+
+    @staticmethod
+    def _broken(response) -> bool:
+        messages = getattr(response, "result", None) or ([response] if isinstance(response, AIMessage) else [])
+        ai = [m for m in messages if isinstance(m, AIMessage)]
+        return bool(ai) and bool(ai[-1].invalid_tool_calls) and not ai[-1].tool_calls
+
+    def wrap_model_call(self, request, handler):
+        response = handler(request)
+        for _ in range(self.retries):
+            if not self._broken(response):
+                break
+            response = handler(request)
+        return response
+
+    async def awrap_model_call(self, request, handler):
+        response = await handler(request)
+        for _ in range(self.retries):
+            if not self._broken(response):
+                break
+            response = await handler(request)
+        return response
+
+
 # Directory names models tend to invent as a project root when they guess an absolute path.
 _GUESSED_ROOTS = {"home", "Users", "app", "workspace", "workdir", "root", "mnt", "code", "project", "repo", "testbed"}
 
@@ -613,7 +649,8 @@ def build_agent(cwd: str = ".", *, model: str | None = None, effort: str | None 
     # virtual_mode roots file-tool paths at `cwd`, so `pkg/module.py` means the same thing to the
     # file tools as it does to the shell.
     backend = CompactShell(root_dir=os.path.abspath(cwd), virtual_mode=True, inherit_env=True, timeout=90)
-    middleware = [StepBudget(soft_steps), ModelCallLimitMiddleware(run_limit=max_steps, exit_behavior="end")]
+    middleware = [StepBudget(soft_steps), ModelCallLimitMiddleware(run_limit=max_steps, exit_behavior="end"),
+                  RetryMalformed()]
     if compact_at:
         # Long sessions: once the conversation passes `compact_at` tokens, blank out old tool output in
         # one large batch (rarely, because every rewrite of history costs a cache miss).
