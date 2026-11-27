@@ -1,14 +1,25 @@
 # efficient-agent
 
-A token-efficient general-purpose agent on LangChain Deep Agents, with the instructions and tools to use
-it three ways and to re-tune it for new work. Everything here is self-contained: copy the folder anywhere.
+Token-efficient general-purpose agents, each one standalone file, with the instructions and tools to use
+them and to re-tune them for new work. Everything here is self-contained: copy the folder anywhere.
+
+| Agent | File | Built on | What the model is given |
+|---|---|---|---|
+| Deep Agents agent (v8) | `efficient_deep_agent.py` | LangChain Deep Agents | Four tools: shell, read, edit, write. Opt-in tool packs. |
+| ADK agent (v8) | `efficient_adk_agent.py` | Google ADK | The same four tools and the same options. |
+| Prime-style ADK agent | `efficient_adk_kernel_agent.py` | Google ADK | One tool: a Python session that stays alive for the whole conversation. Fewer features. |
+
+The first two are the default and do the same job on two frameworks. The third is an alternative that
+uses fewer tokens on short coding tasks only; [docs/4-prime-style-adk.md](docs/4-prime-style-adk.md)
+says when to pick it.
 
 | You want to | Go to |
 |---|---|
 | Run the agent, or build your own agent from it | `efficient_deep_agent.py`, [docs/2-bespoke-agent.md](docs/2-bespoke-agent.md) |
 | Use the recipe inside the Deep Agents CLI (`dcode`) | `dcode/`, [docs/1-deep-agents-code-cli.md](docs/1-deep-agents-code-cli.md) |
-| Tune the agent for a different kind of task, or have an agent tune itself | `skills/agent-tuning/` |
+| Tune an agent for a different kind of task, or have an agent tune itself | `skills/agent-tuning/` |
 | Use Google's Agent Development Kit instead | `efficient_adk_agent.py`, [docs/3-adk-port.md](docs/3-adk-port.md) |
+| Try the one-tool, Prime-style agent | `efficient_adk_kernel_agent.py`, [docs/4-prime-style-adk.md](docs/4-prime-style-adk.md) |
 | Understand why it is built this way | [docs/RECIPE.md](docs/RECIPE.md) |
 
 ## Quick start
@@ -33,7 +44,19 @@ It runs shell commands on your machine with your permissions. The default approv
 for anything that reaches outside the project; that is a guard against accidents, not a sandbox.
 `efficient_adk_agent.py` takes the same options.
 
+The Prime-style agent needs the ADK packages and takes only the basic options (`--cwd`, `--json`,
+`--approve`, `--transcript`, `--model`, `--effort`):
+
+```bash
+pip install google-adk litellm
+python efficient_adk_kernel_agent.py "fix the failing test in tests/test_api.py"
+```
+
 ## What the agent can do
+
+This table is for the two four-tool agents. The Prime-style agent has the first row (through its one
+`python` tool), approvals for the shell commands its code runs, `AGENTS.md`, several turns through
+`Session`, and the token report; nothing else in the table.
 
 | Capability | How | Default |
 |---|---|---|
@@ -64,23 +87,25 @@ tens of percent are real; pass-rate differences of a task or two are not.
 | Agent | Solved | Tokens / task | Cost / task |
 |---|---|---|---|
 | Deep Agents, stock | 91/96 | 404K | $0.0192 |
-| **This agent, v8 (current file)** | 92/96 | **75K** | **$0.0086** |
+| **Deep Agents agent, v8 (current file)** | 92/96 | **75K** | **$0.0086** |
 | **ADK agent, v8 (current file)** | 91/96 | **75K** | **$0.0081** |
-| This agent, v6 core (before the v8 features) | 90/96 | 68K | $0.0074 |
+| **Prime-style ADK agent (current file)** | 91/96 | **70K** | **$0.0078** |
+| Deep Agents agent, v6 core (before the v8 features) | 90/96 | 68K | $0.0074 |
 | ADK agent, v6 core | 93/96 | 61K | $0.0068 |
 | Codex CLI | 91/96 | 159K | $0.0159 |
 | omp | 92/96 | 167K | $0.0094 |
 | Copilot CLI | 93/96 | 258K | $0.0178 |
 | Claude Code | 92/96 | 358K | $0.0183 |
 
-**Mixed work the agent was never tuned on, 10 tasks** (documents, SQL, invoices, logs, ledgers, git history, and four larger coding tasks)
+**Mixed work the agents were never tuned on, 10 tasks** (documents, SQL, invoices, logs, ledgers, git history, and four larger coding tasks)
 
 | Agent | Solved | Tokens / task | Cost / task |
 |---|---|---|---|
 | Deep Agents, stock | 9/10 | 418K | $0.0261 |
-| **This agent, v8** | 18/20 | **96K** | $0.0149 |
+| **Deep Agents agent, v8** | 18/20 | **96K** | $0.0149 |
 | **ADK agent, v8** | 19/20 | **76K** | $0.0131 |
-| This agent, v7 / ADK agent, v6 | 20/20 / 18/20 | 88K / 75K | $0.0144 / $0.0135 |
+| **Prime-style ADK agent** | 20/20 | 110K | $0.0169 |
+| Deep Agents agent, v7 / ADK agent, v6 | 20/20 / 18/20 | 88K / 75K | $0.0144 / $0.0135 |
 | `dcode`, stock | 19/20 | 342K | $0.0219 |
 | `dcode` + this recipe | 20/20 | 173K | $0.0158 |
 | Codex CLI / omp / Copilot CLI / Claude Code | 9–10 of 10 | 234K / 254K / 416K / 434K | $0.020–$0.045 |
@@ -90,9 +115,10 @@ tens of percent are real; pass-rate differences of a task or two are not.
 | Agent | Solved | Tokens / task | Cost / task |
 |---|---|---|---|
 | Deep Agents, stock | 10/10 | 190K | $0.0136 |
-| **This agent, v8, `--tools docs`** | 10/10 | **74K** | $0.0076 |
+| **Deep Agents agent, v8, `--tools docs`** | 10/10 | **74K** | $0.0076 |
 | **ADK agent, v8**, no packs | 10/10 | 100K | $0.0095 |
-| This agent, v7: `--tools docs` / no packs | 10/10 / 9/10 | 81K / 87K | $0.0082 / $0.0085 |
+| **Prime-style ADK agent** | 10/10 | 86K | $0.0088 |
+| Deep Agents agent, v7: `--tools docs` / no packs | 10/10 / 9/10 | 81K / 87K | $0.0082 / $0.0085 |
 | `dcode`, stock | 10/10 | 188K | $0.0130 |
 | `dcode` + this recipe | 10/10 | 133K | $0.0094 |
 | Codex CLI / omp / Copilot CLI / Claude Code | 10/10 each | 141K / 174K / 250K / 384K | $0.013–$0.027 |
@@ -102,11 +128,12 @@ tens of percent are real; pass-rate differences of a task or two are not.
 | Agent | Assignments passed | Tokens / session | Cost / session |
 |---|---|---|---|
 | Deep Agents, stock | 18/18 | 4.6M | $0.131 |
-| **This agent, v8** | 29/30 | **0.82M** | **$0.054** |
+| **Deep Agents agent, v8** | 29/30 | **0.82M** | **$0.054** |
 | **ADK agent, v8** | 28/30 | **0.72M** | **$0.057** |
-| This agent, v8 with `--review` | 30/30 | 1.47M | $0.093 |
+| **Prime-style ADK agent** | 17/18 | 0.78M | $0.070 |
+| Deep Agents agent, v8 with `--review` | 30/30 | 1.47M | $0.093 |
 | ADK agent, v8 with `--review` | 30/30 | 1.64M | $0.166 |
-| This agent, v6 core / ADK agent, v6 core | 17/18 / 18/18 | 0.88M / 0.69M | $0.060 / $0.063 |
+| Deep Agents agent, v6 core / ADK agent, v6 core | 17/18 / 18/18 | 0.88M / 0.69M | $0.060 / $0.063 |
 | omp | 18/18 | 2.9M | $0.137 |
 | Copilot CLI | 18/18 | 3.8M | $0.208 |
 | Claude Code | 18/18 | 4.0M | $0.164 |
@@ -123,8 +150,15 @@ tens of percent are real; pass-rate differences of a task or two are not.
   somewhat inflated.
 - **It does not solve more than the others.** On the six hard sympy issues every harness, this one
   included, solved 13 to 15 of 18. The recipe makes work cheaper, not smarter.
-- **It does not batch tool calls** (1.1 per model call; Codex manages 1.7). A stronger prompt rule did
-  not change that.
+- **The Prime-style agent is an alternative, not an upgrade.** Against the ADK agent it solved the same
+  tasks and used 0.72× the tokens per task on the coding study (0.60–0.84), all of it on the 26 short
+  tasks. On the hard issues, knowledge work and long sessions there is no reliable difference, and on
+  the unseen mixed set it used more (1.12×, 0.86–1.54). It costs the same or more in dollars, it is
+  slower (median 44 s against 30 s side by side), its approvals see only the shell commands its code
+  runs, and it has no tool packs, MCP, saved sessions, undo, review or verify.
+- **The four-tool agents do not batch tool calls** (1.1 per model call; Codex manages 1.7). A stronger
+  prompt rule did not change that, and neither did sending `parallel_tool_calls`. The Prime-style agent
+  does 1.5 to 1.8 operations per model call on short and mid-sized coding tasks, and 1.0 on hard issues.
 - **Approvals are pattern matching, not a sandbox.** `auto` refused 7 commands in 272 benchmark runs and
   none of the tasks needed them. A determined or unusual command can get past it; for code you do not
   trust, use a container.
@@ -152,6 +186,7 @@ tens of percent are real; pass-rate differences of a task or two are not.
 ```
 efficient_deep_agent.py        the agent on LangChain Deep Agents (version 8); standalone, one file
 efficient_adk_agent.py         the same agent on Google ADK (version 8); standalone, one file
+efficient_adk_kernel_agent.py  the ADK agent in Prime style: one persistent Python tool; standalone, one file
 dcode/
   efficient/extension.py       Deep Agents Code extension: middleware + tools
   efficient/efficient_deep_agent.py   copy the extension imports from
@@ -167,5 +202,6 @@ docs/
   1-deep-agents-code-cli.md
   2-bespoke-agent.md
   3-adk-port.md
+  4-prime-style-adk.md
   RECIPE.md                    what was learned, with the measurements behind each technique
 ```

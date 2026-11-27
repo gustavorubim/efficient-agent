@@ -1,6 +1,6 @@
 ---
 name: agent-tuning
-description: Tune an LLM agent harness (system prompt, tools, middleware, limits) for a new kind of task so it uses fewer tokens without solving fewer tasks. Use when asked to tune, optimise or adapt an agent for a task set, to find out why an agent is expensive or slow, to compare agent variants, or to self-tune. Works on efficient_deep_agent.py and on any agent file that exposes run(task, cwd, transcript=..., **kwargs).
+description: Tune an LLM agent harness (system prompt, tools, middleware, limits) for a new kind of task so it uses fewer tokens without solving fewer tasks. Use when asked to tune, optimise or adapt an agent for a task set, to find out why an agent is expensive or slow, to compare agent variants, or to self-tune. Works on the three agent files in this package (efficient_deep_agent.py, efficient_adk_agent.py, efficient_adk_kernel_agent.py) and on any agent file that exposes run(task, cwd, transcript=..., **kwargs).
 ---
 
 # Agent tuning

@@ -5,10 +5,14 @@
 
 Prints one line per model call (input tokens, reasoning size, what it called, how much came back)
 and then a list of waste patterns found. `--full` also prints the text of each step.
+
+Reads the transcripts of all three agents in this package (Deep Agents, ADK, and the one-tool ADK agent,
+whose calls are shown as python(<code>)).
 """
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections import Counter
 
@@ -19,12 +23,42 @@ def short(value, n=70) -> str:
     return text if len(text) <= n else text[:n - 3] + "..."
 
 
+def normalise(messages: list) -> tuple[list, bool]:
+    """Rows written by the ADK agents (roles "model"/"user", results inside the row, `cells` for the
+    one-tool agent), in the shape the Deep Agents agent writes. Also returns whether reasoning tokens
+    had to be estimated from characters because the transcript does not record them."""
+    if any(m.get("role") == "ai" for m in messages):
+        return messages, False
+    out, estimated = [], False
+    for m in messages:
+        if m.get("role") == "model":
+            usage = m.get("usage") or {}
+            spent_in, reasoning = usage.get("input") or 0, usage.get("reasoning")
+            if "reasoning" not in usage:
+                reasoning, estimated = m.get("reasoning_chars", 0) // 4, True
+            calls = m.get("tool_calls") or [{"name": "python", "args": {"code": code}} for code in m.get("cells") or []]
+            out.append({"role": "ai", "content": m.get("content") or "", "reasoning_chars": m.get("reasoning_chars", 0),
+                        "tool_calls": calls,
+                        "usage": {"input_tokens": spent_in,
+                                  "output_tokens": usage.get("output") or max(0, (usage.get("total") or 0) - spent_in),
+                                  "output_token_details": {"reasoning": reasoning or 0}}})
+        for result in m.get("tool_results") or m.get("results") or []:
+            out.append({"role": "tool", "content": result})
+    return out, estimated
+
+
+def changes_files(call: dict) -> bool:
+    if call["name"] == "python":
+        return bool(re.search(r"\b(?:edit|write)\(", str((call.get("args") or {}).get("code", ""))))
+    return call["name"] in ("edit_file", "write_file")
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print(__doc__)
         return 2
     full = "--full" in sys.argv
-    messages = json.load(open(sys.argv[1]))
+    messages, estimated = normalise(json.load(open(sys.argv[1])))
     steps, pending = [], None
     for m in messages:
         if m["role"] == "ai":
@@ -50,6 +84,9 @@ def main() -> int:
     total_out = sum(s["usage"].get("output_tokens", 0) for s in steps)
     total_reason = sum((s["usage"].get("output_token_details") or {}).get("reasoning", 0) for s in steps)
     print(f"\n{len(steps)} model calls, {total_in:,} input tokens, {total_out:,} output tokens ({total_reason:,} reasoning)")
+    if estimated:
+        print("(reasoning is estimated as characters / 4: this transcript does not record reasoning tokens)")
+    one_tool = bool(steps) and all(c["name"] == "python" for s in steps for c in s["calls"])
 
     findings = []
     seen = Counter(json.dumps([c["name"], c["args"]], sort_keys=True, default=str) for s in steps for c in s["calls"])
@@ -67,7 +104,7 @@ def main() -> int:
     if rewritten:
         findings.append(f"files written whole more than once: {', '.join(rewritten[:4])}  -> flip-flopping; keep a reasoning tail, 'decide once'")
     single = sum(1 for s in steps if len(s["calls"]) == 1)
-    if len(steps) >= 6 and single / len(steps) > 0.8:
+    if len(steps) >= 6 and single / len(steps) > 0.8 and not one_tool:
         findings.append(f"{single}/{len(steps)} steps made a single tool call  -> strengthen the batching rule")
     big = [(i, sum(len(r) for r in s["results"])) for i, s in enumerate(steps, 1) if sum(len(r) for r in s["results"]) > 5000]
     if big:
@@ -82,7 +119,7 @@ def main() -> int:
         findings.append(f"long narration alongside tool calls at steps {narr[:8]}  -> 'act, don't narrate'")
     if total_reason > 0.5 * max(total_out, 1) and total_reason > 8000:
         findings.append(f"reasoning is {total_reason:,} of {total_out:,} output tokens  -> look for repeated deliberation; lower effort if quality holds")
-    last_change = max((i for i, s in enumerate(steps, 1) for c in s["calls"] if c["name"] in ("edit_file", "write_file")), default=0)
+    last_change = max((i for i, s in enumerate(steps, 1) for c in s["calls"] if changes_files(c)), default=0)
     if last_change and len(steps) - last_change > 4:
         findings.append(f"{len(steps) - last_change} steps after the last file change (step {last_change})  -> 'verify once, then stop'; lower soft_steps")
     growth = [s["usage"].get("input_tokens", 0) for s in steps]
