@@ -26,10 +26,11 @@ print(out["final"], out["tokens"]["total"], out["verified"])
 ```
 
 `run()` returns `final` (last message), `model_calls`, `tokens` (input, output, reasoning, total, as billed),
-`verified` (None when no check was given) and `error`.
+`verified` (None when no check was given), `reviewed`, `refused` (tool calls the approval mode turned
+down) and `error`.
 
-It runs shell commands on your machine with your permissions and no sandbox. Use a container or a
-throwaway checkout for anything you do not trust.
+It runs shell commands on your machine with your permissions. The approval modes below guard against
+accidents; they are not a sandbox. Use a container or a throwaway checkout for anything you do not trust.
 
 ## What is in the file
 
@@ -40,9 +41,12 @@ throwaway checkout for anything you do not trust.
 | `TrimReasoning` | Re-sends only the last 600 characters of each past reasoning block | Yes, except with providers that validate earlier thinking blocks (`reasoning_tail=None`) |
 | `StepBudget` | After 25 model calls, appends a "finish what is unfinished, do not polish" note to the request | Yes |
 | `CompactShell` | Local shell and files; clips output to 6,000 characters; accepts the path forms models guess | Yes, or swap for a sandbox backend |
-| `make_tools()` | `web_search`, `web_fetch`, `read_document`, `delegate` | Only the packs your tasks need |
+| `RetryMalformed` | Asks again when a tool call's arguments are not valid JSON, instead of letting the run end | Yes |
+| `ToolGate`, `command_risk()` | Approvals, progress events and the undo journal, in one `wrap_tool_call` | Yes if a person or anything valuable is near the machine |
+| `make_tools()`, `load_mcp_tools()` | `web_search`, `web_fetch`, `read_document`, `plan`, `delegate`; tools from MCP servers | Only what your tasks need |
 | `build_agent()` | Wires it together with `create_deep_agent` | Yes |
-| `run()` | One task, optional `verify` command, token accounting, transcript | Yes |
+| `Session` | Several turns, save and resume, undo, the review step and the `verify` loop | Yes |
+| `run()` | One task through a `Session`, plus a readable transcript | Yes |
 
 ## Recipes
 
@@ -85,6 +89,77 @@ def my_search(query: str, max_results: int) -> list[dict]:
 
 agent = build_agent(".", tools="web", search_fn=my_search)
 ```
+
+### Approvals
+
+```bash
+python efficient_deep_agent.py --approve auto "..."   # default on the command line
+python efficient_deep_agent.py --approve ask  "..."   # confirm every command and file change
+python efficient_deep_agent.py --approve all  "..."   # never ask (containers, benchmarks)
+```
+
+| Mode | Runs without asking | Asks first |
+|---|---|---|
+| `auto` | Reading, editing and running things inside the project; work under `/tmp` | Package installs, network commands (`curl`, `ssh`, ...), `git push` / `reset --hard` / `clean`, `sudo`, `gh` / `docker` / cloud CLIs, killing processes, credentials files, anything that writes outside the project |
+| `ask` | Reading files and documents | Every shell command, file change, web or MCP call |
+| `all` | Everything | Nothing |
+
+The question appears on the terminal (yes / no / always for this tool). When there is no terminal, a
+call that needs approval is refused, the agent is told to carry on without it, and `refused` counts it.
+From Python the default is `all`; pass `approve=` and, to answer yourself, an `approver`:
+
+```python
+def approver(tool, detail, why):          # return True, False or "always"
+    return tool != "execute" or "deploy" not in detail
+
+run("...", approve="auto", approver=approver)
+```
+
+The classifier reads the command line only (script bodies in here-documents are ignored) and follows
+`cd`. It is a list of patterns: it will miss an unusual command and occasionally stop a harmless one.
+
+### Interactive use, resuming, undo
+
+```bash
+python efficient_deep_agent.py --chat                      # /undo  /tokens  /save FILE  /exit ; Ctrl-C stops a turn
+python efficient_deep_agent.py --session work.json "look at why test_api fails"
+python efficient_deep_agent.py --session work.json "fix it"          # continues the same conversation
+```
+
+```python
+from efficient_deep_agent import Session
+s = Session("path/to/project", approve="auto", on_event=lambda kind, text: print(kind, text))
+s.send("why does test_api fail?")
+s.send("fix it")
+s.undo()        # puts back the files the last turn changed with write_file / edit_file
+```
+
+`undo()` does not reverse what shell commands did. The step reminder counts model calls per turn.
+
+### MCP servers, images, a checklist
+
+```bash
+pip install langchain-mcp-adapters
+python efficient_deep_agent.py --mcp servers.json "what is the status of order A17?"
+python efficient_deep_agent.py --image screenshot.png "what error does this dialog show?"
+python efficient_deep_agent.py --tools plan "..."
+```
+
+`servers.json` uses the `mcpServers` format of the coding CLIs, with one addition: `"tools": [...]` per
+server limits which of its tools are exposed. Use it, because every tool definition is re-sent on every
+call. Each call opens its own connection, so servers that keep state between calls will not work.
+Images need a model that accepts them (the study model does).
+
+### Check the work before stopping
+
+```bash
+python efficient_deep_agent.py --review < six_assignments.txt
+```
+
+On a turn of 12 or more model calls the agent is sent back once to compare its result with the task
+text. In the long-session benchmark all 20 reviewed sessions passed every assignment, against 46 of 54
+without it, for about double the tokens. It is off by default; on mid-sized single tasks it doubled
+the cost with no measured gain. `Session(review_after=N)` sets the threshold.
 
 ### Make "done" mechanical
 
