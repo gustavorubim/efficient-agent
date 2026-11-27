@@ -28,6 +28,9 @@ expensive because it makes about twice as many calls as the others.
   six-line final report, a retry for malformed tool calls, MCP servers, a plan tool, image input, keyed
   search backends, and sessions with resume, undo and an interactive loop. Measured on all four studies
   in its default mode (approvals on "auto" with nobody to ask, review off).
+- **One-session agent** (`efficient_adk_kernel_agent.py`, ADK only): v8's rules with a single `python`
+  tool, in the style of Prime Agent. An alternative for short coding tasks, not a successor. Measured on
+  all four studies; see its section below.
 
 ## Results
 
@@ -41,6 +44,7 @@ expensive because it makes about twice as many calls as the others.
 | deepagents-adk (v6 on Google ADK) | 93/96 | 61K | 0.19× (0.14–0.25) | $0.0068 | 8.2 |
 | **deepagents-v8** | 92/96 | 75K | 0.23× (0.17–0.29) | $0.0086 | 9.1 |
 | **deepagents-adk-v8** | 91/96 | 75K | 0.21× (0.16–0.28) | $0.0081 | 8.8 |
+| deepagents-adk-kernel (one-session ADK) | 91/96 | 70K | 0.15× (0.11–0.19) | $0.0078 | 7.8 |
 | codex | 91/96 | 159K | 0.63× (0.47–0.82) | $0.0159 | 7.0 |
 | omp | 92/96 | 167K | 0.61× | $0.0094 | 9.0 |
 | copilot | 93/96 | 258K | 0.78× | $0.0178 | 10.6 |
@@ -61,6 +65,7 @@ v5 produced 6.3K reasoning tokens per task, v6 2.7K.
 | deepagents-adk (v6 on Google ADK), 2 trials | 18/20 | 75K | $0.0135 |
 | **deepagents-v8**, 2 trials | 18/20 | 96K | $0.0149 |
 | **deepagents-adk-v8**, 2 trials | 19/20 | 76K | $0.0131 |
+| deepagents-adk-kernel (one-session ADK), 2 trials | 20/20 | 110K | $0.0169 |
 | dcode (LangChain's CLI), 2 trials | 19/20 | 342K | $0.0219 |
 | dcode + recipe extension, 2 trials | 20/20 | 173K | $0.0158 |
 | codex | 9/10 | 234K | $0.0395 |
@@ -80,6 +85,7 @@ pack across PowerPoint, Word and Excel, Word policies with a CSV of claims, save
 | deepagents-adk (v6 on Google ADK) | 9/10 | 81K | 0.39× | $0.0079 |
 | **deepagents-v8, docs pack** | 10/10 | 74K | 0.36× | $0.0076 |
 | **deepagents-adk-v8**, no packs | 10/10 | 100K | 0.49× | $0.0095 |
+| deepagents-adk-kernel (one-session ADK) | 10/10 | 86K | 0.37× | $0.0088 |
 | dcode | 10/10 | 188K | 0.93× | $0.0130 |
 | dcode + recipe extension | 10/10 | 133K | 0.66× | $0.0094 |
 | codex | 10/10 | 141K | 0.74× | $0.0148 |
@@ -100,6 +106,7 @@ are fewer wasted steps to remove.
 | deepagents-adk (v6 on Google ADK) | 9/9, 144K | 18/18, 0.69M, $0.063 |
 | **deepagents-v8**, 5 trials | 15/15, 173K | 29/30, 0.82M, $0.054 |
 | **deepagents-adk-v8**, 5 trials | 15/15, 183K | 28/30, 0.72M, $0.057 |
+| deepagents-adk-kernel (one-session ADK) | 9/9, 134K | 17/18, 0.78M, $0.070 |
 | v8 with `--review`, 5 trials (first cut, see below) | 15/15, 501K | 30/30, 1.47M, $0.093 |
 | ADK v8 with `--review`, 5 trials (first cut) | 15/15, 453K | 30/30, 1.64M, $0.166 |
 | omp | 9/9, 376K | 18/18, 2.9M, $0.137 |
@@ -261,6 +268,67 @@ stopped. The reminder is appended to the request only, so the cached conversatio
 - **`delegate`**: a helper agent with a fresh context for bulk reading; only its answer comes back.
 - **`AGENTS.md`** in the project root is appended to the system prompt; **skills** load on demand.
 
+## Where the tokens and the dollars go (v8, from the saved runs)
+
+- **A few hard tasks carry the total.** On the main study the six sympy issues are two thirds of all tokens.
+  The median task costs 29K tokens and the mean 75K; the four failed runs alone are 28% of the tokens.
+- **On an ordinary task** the fixed prompt (system prompt and tool definitions) is a third of the input,
+  and the last model call, which only writes the report, is 18–19% of all tokens (7% on the sympy issues).
+- **On a hard task** old tool output dominates: results of reads are 36–42% of the final request. Replaying
+  the saved conversations with clearing at 15K tokens instead of 30K, or at the first edit, removes about
+  20% of the input on the sympy issues. That is a simulation; it was not run.
+- **Tokens are not dollars on this model.** Cached input is 84% of the tokens and 4% of the cost; reasoning
+  is 5% of the tokens and half the cost. Fewer calls save tokens and time, and very little money. By cost,
+  omp ($0.0094 a task) is within 10% of v8 ($0.0086) while using 2.2 times the tokens.
+- **Batching is not a request setting.** Codex sends `parallel_tool_calls: true` and averages 1.70 tool calls
+  per model call; its prompt has no batching rule. Sending the same field from the ADK agent changed nothing
+  (1.02 against 1.06 tool calls per model call, 26 tasks, run side by side).
+
+## One persistent Python session: the third agent (Prime style)
+
+`efficient_adk_kernel_agent.py` is the ADK agent rebuilt in the style of Prime Intellect's Prime Agent:
+one tool, `python`, which runs cells in a session that lives for the whole conversation. `sh`, `read`, `edit`
+and `write` are ordinary functions in it, and `check(cmd, report)` or `done(report)` ends the run, so no model
+call is spent only on writing the report. The prompt rules, reasoning tail, step reminder, compaction and
+retry are v8's. Not ported: tool packs, MCP, sessions with undo, review, verify. Not copied from Prime Agent:
+prompts, skills and memory that the agent edits itself, and recursive sub-agents.
+
+It is published next to the two four-tool agents as a third option, with its own guide
+(`4-prime-style-adk.md`). It does not replace them: the four-tool agents stay the default.
+
+| Study | ADK v8 | One-session ADK | Tokens, paired per task |
+|---|---|---|---|
+| Main, 32 tasks × 3 | 91/96, 75K, $0.0081 | 91/96, 70K, $0.0078 | 0.72× (0.60–0.84) |
+| of which 26 ordinary tasks | 77/78, 26K | 78/78, 20K | 0.69× (0.58–0.81) |
+| of which 6 sympy issues | 14/18, 286K | 13/18, 287K | 0.85× (0.51–1.36) |
+| Extended, 10 unseen tasks × 2 | 19/20, 76K, $0.0131 | 20/20, 110K, $0.0169 | 1.12× (0.86–1.54) |
+| Knowledge work, 5 tasks × 2 | 10/10, 100K, $0.0095 | 10/10, 86K, $0.0088 | 0.90× (0.72–1.17) |
+| Marathon, 3 assignments | 15/15, 183K, $0.018 (5 trials) | 9/9, 134K, $0.015 (3 trials) | |
+| Marathon, 6 assignments | 28/30, 0.72M, $0.057 (5 trials) | 17/18, 0.78M, $0.070 (3 trials) | |
+
+- **It saves tokens only on short coding tasks** (0.69×; 0.73× again in a side-by-side run of the same 26
+  tasks). On the main study 92 of 96 runs ended through `check` or `done`. A model call does 1.5 to 1.8
+  operations on short and mid-sized coding tasks, against 1.05 tool calls in the four-tool agent; on the
+  sympy issues it does 1.0. (A check counts once here. The agent's own `ops` record also counts the
+  command a check runs under `sh`, which reads as 1.4–1.9.)
+- **Nothing reliable elsewhere.** Hard issues, knowledge work and six-assignment sessions show no difference,
+  and on the unseen set two build-style tasks cost two to three times as much: long code cells that fail and
+  are rewritten stay in the conversation, and output tokens doubled.
+- **Dollars do not move**, for the reason in the section above; on the unseen set they rose 1.3×.
+- **It is slower.** Run side by side on the ordinary tasks the mean is the same (48 s against 45 s) but the
+  median is 44 s against 30 s. On the unseen set it took 2.2× the wall time and on six-assignment sessions
+  2.6×; those two were run hours apart from the ADK v8 runs, so part of that gap may be the provider.
+- **Approvals are weaker by construction.** Shell commands a cell runs through `sh()` are judged as before;
+  arbitrary Python is not.
+- **Solve rates are the same everywhere** within what these task counts can show.
+
+The part that could carry over to the four-tool agents is the ending: letting the last check finish the
+run. That can be given to them as an optional argument on the shell tool; it has not been built.
+
+Two earlier cuts are kept in the benchmark runs as `deepagents-adk-kernel-a` (a 4,000-character clip that
+also cut file reads, so the model re-read files in pieces) and `-b` (cells and commands allowed to run for
+ten minutes).
+
 ## What is not established
 
 - **`delegate`, web tools, skills, MCP, the plan tool, image input, chat, resume, undo, "ask" mode.** Built
@@ -275,10 +343,12 @@ stopped. The reminder is appended to the request only, so the cached conversatio
   harness). The recipe makes the work cheaper, not smarter.
 - **Sessions beyond about 100 model calls.**
 - **Other models.** Everything here is one small model. A stronger model may need less of the prompt.
-- **Not tried:** a model-controlled output cap on the shell tool (Codex).
+- **Not tried:** a model-controlled output cap on the shell tool (Codex); a "finish if this command passes"
+  argument on the shell tool of the four-tool agents; clearing old output at 15K tokens; an independent
+  critic call in place of the self-review; reasoning effort below "max".
 
 ## Using it
 
 See `2-bespoke-agent.md` (the agent as it is, or as a base for your own), `1-deep-agents-code-cli.md`
-(inside LangChain's `dcode` CLI), `3-adk-port.md` (Google ADK) and `../skills/agent-tuning/` (re-tuning for
-other tasks) in this package.
+(inside LangChain's `dcode` CLI), `3-adk-port.md` (Google ADK), `4-prime-style-adk.md` (the one-session
+ADK agent) and `../skills/agent-tuning/` (re-tuning for other tasks) in this package.

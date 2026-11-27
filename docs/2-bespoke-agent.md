@@ -186,7 +186,7 @@ agent = build_agent(".", model="anthropic/claude-haiku-5-5", effort="low", reaso
 Any OpenAI-compatible endpoint works through `base_url=` (or `AGENT_BASE_URL`). To use a native LangChain
 model class instead of OpenRouter, replace the `ChatOpenRouter(...)` construction in `build_agent` and
 register the profile under that provider's name: `register_harness_profile("<provider>", _PROFILE)`.
-The numbers in this package are for one small model; re-measure (guide 3, the tuning skill) after a switch.
+The numbers in this package are for one small model; re-measure (the tuning skill) after a switch.
 
 ### Long sessions and several assignments
 
@@ -230,4 +230,5 @@ If you would rather write your own file than edit this one, the order that matte
 5. Measure against stock on your own tasks before adding anything else (the tuning skill).
 
 The same recipe on Google's Agent Development Kit is in `efficient_adk_agent.py`; `docs/3-adk-port.md`
-lists what had to be done differently there.
+lists what had to be done differently there. A one-tool variant of that agent, in the style of Prime
+Agent, is in `efficient_adk_kernel_agent.py` (`docs/4-prime-style-adk.md`).

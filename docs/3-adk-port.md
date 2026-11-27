@@ -17,6 +17,10 @@ python efficient_adk_agent.py --cwd path/to/repo --json < task.txt
 The model is reached through ADK's LiteLLM wrapper, so any OpenAI-compatible endpoint works
 (`AGENT_BASE_URL`, `AGENT_MODEL`, `AGENT_EFFORT`).
 
+A variant of this agent with one tool instead of four, a Python session that stays alive for the whole
+conversation, is `efficient_adk_kernel_agent.py`. It is described in
+[4-prime-style-adk.md](4-prime-style-adk.md).
+
 ## What ADK does differently, and what the file does about it
 
 | ADK behaviour | Handling |
