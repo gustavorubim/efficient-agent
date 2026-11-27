@@ -8,11 +8,12 @@ Standalone: this one file is the whole harness. Copy it into any project.
     python efficient_deep_agent.py "fix the failing test in tests/test_api.py"
     python efficient_deep_agent.py --tools web,docs "compare the Q3 report in reports/ with what the vendor publishes"
     python efficient_deep_agent.py --verify "pytest -q tests/test_api.py" "make the API tests pass"
+    python efficient_deep_agent.py --approve ask --chat            # interactive, confirm every command
     python efficient_deep_agent.py --cwd path/to/repo --model deepseek/deepseek-v4.1-flash-1017 < task.txt
 
 or from Python:
 
-    from efficient_deep_agent import run
+    from efficient_deep_agent import run, Session
     result = run("add a --json flag to cli.py", cwd="path/to/repo")
     print(result["final"], result["model_calls"])
 
@@ -31,8 +32,8 @@ the two factors:
 5. One path convention.           File tools and the shell both use project-relative
                                   paths, and wrong guesses are resolved instead of
                                   rejected, which removes wasted "file not found" turns.
-6. A step budget.                 After 25 model calls the agent is reminded to finish
-                                  and not polish; at 150 it is stopped. See StepBudget.
+6. A step budget.                 After 25 model calls in a turn the agent is reminded to
+                                  finish and not polish; at 150 it is stopped. See StepBudget.
 7. Compaction for long sessions.  Past 30K tokens of conversation, old tool output is
                                   cleared in one batch, keeping the latest six results.
 
@@ -42,11 +43,18 @@ off by default because every tool definition is re-sent on every call:
     web        web_search, web_fetch     search results as title/URL/snippet; pages as plain text,
                                          only the passages matching `find`, full text spilled to a file
     docs       read_document             PDF / Word / Excel / PowerPoint / HTML as text, same spill rule
+    plan       plan                      a visible checklist for multi-part work
     delegate   delegate                  a helper agent with a fresh context; only its answer comes back
 
-and two reliability features: `verify` (a command that must exit 0 before the agent may stop; its
-output is fed back on failure) and project notes (AGENTS.md in the project root is appended to the
-system prompt).
+plus MCP servers (`--mcp config.json`; needs langchain-mcp-adapters), and for reliability and safety:
+
+    approvals  `--approve ask|auto|all`  see the Approvals section below
+    review     `--review`                on a long turn the agent is sent back once to check its result
+                                         against the task text (off by default: it costs tokens)
+    verify     `--verify CMD`            a command that must exit 0 before the agent may stop
+    sessions   `--chat`, `--session F`   several turns, saved and resumed, with undo of file edits
+    notes      AGENTS.md in the project root is appended to the system prompt
+    retries    a tool call with malformed arguments is asked for again instead of ending the run
 
 Environment (all optional except the key):
     OPENROUTER_API_KEY   API key
@@ -54,25 +62,32 @@ Environment (all optional except the key):
     AGENT_EFFORT         reasoning effort    (default max)
     AGENT_BASE_URL       API base URL        (default OpenRouter)
     AGENT_TOOLS          tool packs          (default none; e.g. "web,docs")
+    AGENT_APPROVE        approval mode for the command line (default auto)
+    TAVILY_API_KEY / BRAVE_API_KEY   search backend for web_search (default: keyless ddgs)
 """
 from __future__ import annotations
 
 import argparse
+import asyncio
+import base64
 import glob
 import hashlib
 import html.parser
 import json
+import mimetypes
 import os
 import re
 import subprocess
 import sys
+import threading
+import urllib.parse
 import urllib.request
 
 from deepagents import GeneralPurposeSubagentProfile, HarnessProfile, create_deep_agent, register_harness_profile
 from deepagents.backends import LocalShellBackend
 from langchain.agents.middleware import (AgentMiddleware, ClearToolUsesEdit, ContextEditingMiddleware,
                                          ModelCallLimitMiddleware)
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, messages_from_dict, messages_to_dict
 from langchain_openrouter import ChatOpenRouter
 
 DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
@@ -102,8 +117,9 @@ something new contradicts it.
 - Verify once with the most relevant test or command, then stop. A change that fixes the reported behaviour and \
 passes the nearest existing tests is done: do not look for a more elegant alternative, re-run checks, widen the \
 test run, or add tests, docs or summaries that were not asked for.
-- Final message: if the task asked a question, the answer itself, as short as is complete; otherwise one or \
-two sentences saying what you did.\
+- Final message: if the task asked a question, the answer itself, as short as is complete. Otherwise a short \
+report, six lines at most: what you changed, how you checked it, and anything left undone, unchecked or \
+uncertain. Say so plainly when something is not finished.\
 {packs}"""
 
 _SCOPE_LOCAL = """\
@@ -123,6 +139,9 @@ the relevant passages come back. Put the source URL next to each fact you take f
 - Documents. Never `cat` or parse PDF, Word, Excel, PowerPoint or HTML files yourself: call read_document. \
 For several files pass a glob (`contracts/*.pdf`) so all are converted in one call, then grep or script over \
 the text files it reports. For one fact in one file, pass `find`. Never convert the same document twice.""",
+    "plan": """
+- Plan. For work with several separate parts, call plan once with the parts, and again with `done` as parts \
+finish. Do not use it for single-step work.""",
     "delegate": """
 - Delegate. For a self-contained side job that needs much reading but has a short answer (survey many files, \
 research one question), call delegate with a complete brief: the helper starts with no context and only its \
@@ -214,7 +233,11 @@ class StepBudget(AgentMiddleware):
         self.soft_limit = soft_limit
 
     def _with_note(self, request):
-        used = sum(1 for m in request.messages if isinstance(m, AIMessage))
+        used = 0                                             # steps since the last message from outside
+        for m in reversed(request.messages):
+            if isinstance(m, HumanMessage):
+                break
+            used += isinstance(m, AIMessage)
         if used < self.soft_limit:
             return request
         note = HumanMessage(
@@ -264,6 +287,178 @@ class RetryMalformed(AgentMiddleware):
                 break
             response = await handler(request)
         return response
+
+
+# --------------------------------------------------------------------------------------------
+# Approvals. A tool call is classified before it runs; what happens next depends on the mode:
+#   "all"   run everything without asking (unattended runs in a throwaway environment)
+#   "auto"  run ordinary work without asking; ask before anything that reaches outside the project
+#   "ask"   ask before every command, file change and outside call
+# With nobody to ask (no terminal, no `approver`), a call that needs approval is refused and the
+# agent is told so. The patterns below are a guard against accidents, not a security boundary:
+# a determined command can get past a regular expression. For untrusted work use a container.
+# --------------------------------------------------------------------------------------------
+APPROVAL_MODES = ("ask", "auto", "all")
+_SEP = r"(?:^|[;&|(`]|\$\()\s*(?:\w+=\S+\s+)*"            # start of a command inside a shell line
+_RISKS = [(re.compile(rx), why) for rx, why in [
+    (_SEP + r"sudo\b", "runs as administrator"),
+    (_SEP + r"(?:python3?\s+-m\s+pip|pip3?|uv\s+pip|uv|npm|pnpm|yarn|brew|apt|apt-get|conda|cargo|gem|go)\s+"
+            r"(?:install|add|uninstall|remove|i|get|sync|upgrade)\b", "installs or removes packages"),
+    (_SEP + r"(?:curl|wget|ssh|scp|sftp|rsync|nc|ncat|telnet|ftp)\b", "uses the network"),
+    (_SEP + r"git\s+(?:push|clean\b|reset\s+--hard|remote\s+(?:add|set-url))", "pushes or discards git work"),
+    (_SEP + r"(?:gh|docker|kubectl|terraform|aws|gcloud|az|heroku|vercel|fly)\b", "acts on an outside system"),
+    (_SEP + r"(?:kill|pkill|killall|shutdown|reboot|launchctl|crontab|systemctl|dd|mkfs\S*|diskutil)\b",
+     "affects other processes or the system"),
+    (r"\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b", "pipes text into a shell"),
+    (r"(?:^|[\s/'\"])(?:\.ssh|\.aws|\.gnupg|\.netrc|\.npmrc|\.pypirc|id_rsa|id_ed25519|\.env)(?:[\s/'\"]|$)",
+     "touches credentials"),
+    (_SEP + r"(?:security|keyring|pass|op)\s", "reads a password store"),
+]]
+_MUTATES = re.compile(r"(?:rm|rmdir|mv|cp|ln|tee|chmod|chown|truncate|touch|mkdir|install|sed\s+-i\S*)\b")
+_OUTSIDE_OK = ("/dev/null", "/dev/stdout", "/dev/stderr", "/tmp/", "/private/tmp/", "/var/folders/")
+
+
+def command_risk(command: str, cwd: str) -> str | None:
+    """Why a shell command should be confirmed before running, or None for ordinary project work.
+
+    Only the command line itself is judged: the bodies of here-documents (scripts fed to an
+    interpreter) are ignored, and `cd` is followed so that `cd pkg && rm ../build/x` is understood
+    as staying inside the project.
+    """
+    line = re.sub(r"<<-?\s*(['\"]?)(\w+)\1.*?^\s*\2\s*$", " ", command, flags=re.S | re.M)   # drop heredoc bodies
+    for rx, why in _RISKS:
+        if rx.search(line):
+            return why
+    if re.search(r"\brm\b[^;&|\n]*\s(?:/|~)(?:\*|\s|$)", line):
+        return "deletes outside the project"
+    root = os.path.realpath(cwd)
+    here = root
+
+    def outside(token: str) -> bool:
+        if token.startswith(_OUTSIDE_OK):
+            return False
+        real = os.path.realpath(os.path.join(here, os.path.expanduser(token)))
+        return real != root and not (real + os.sep).startswith((root + os.sep, *_OUTSIDE_OK))
+
+    for segment in re.split(r"&&|\|\||[;|\n]", line):
+        words = re.sub(r"^\s*(?:\w+=\S+\s+)*", "", segment).strip()
+        moved = re.match(r"cd\s+(['\"]?)([^\s'\"]+)\1\s*(?:\d?>.*)?$", words)
+        if moved:
+            here = os.path.realpath(os.path.join(here, os.path.expanduser(moved.group(2))))
+            continue
+        # a quoted string counts as a path only if it looks like one; other quoted text (sed scripts,
+        # messages) is not searched for paths
+        words = re.sub(r"""(['"])(.*?)\1""", lambda m: m.group(2) if re.fullmatch(r"(?:~|/|\.\.)[\w./-]*", m.group(2))
+                       else " Q ", words)
+        targets = re.findall(r"(?<![<\d&])\d?>{1,2}\s*([^\s&;|)]+)", words)          # redirections
+        if (targets or _MUTATES.match(words)) and not (here + os.sep).startswith((root + os.sep, *_OUTSIDE_OK)):
+            return "changes files outside the project (after cd)"
+        if _MUTATES.match(words):
+            targets += re.findall(r"""(?<![\w.$=-])(~[\w./-]*|\.\.(?:/[\w./-]*)?|/[\w./-]+)""", words)
+        for token in targets:
+            token = token.strip("'\"")
+            if token and not token.startswith("&") and outside(token):
+                return f"changes files outside the project ({token})"
+    return None
+
+
+def tty_approver(tool: str, detail: str, why: str) -> bool | str:
+    """Ask on the terminal. Returns True, False, or "always" (stop asking about this tool for the session)."""
+    try:
+        with open("/dev/tty", "r+") as tty:
+            tty.write(f"\n[approve?] {tool}: {detail[:400]}\n           reason: {why}\n"
+                      "           [y]es / [n]o / [a]lways for this tool > ")
+            tty.flush()
+            answer = tty.readline().strip().lower()
+    except OSError:
+        return False
+    return "always" if answer in ("a", "always") else answer in ("y", "yes")
+
+
+class ToolGate(AgentMiddleware):
+    """Approvals, progress events and an undo journal, at the one place every tool call passes through."""
+
+    ALWAYS_FREE = frozenset({"read_file", "read_document", "plan", "delegate"})
+
+    def __init__(self, cwd: str, backend=None, mode: str = "auto", approver=None, on_event=None):
+        super().__init__()
+        if mode not in APPROVAL_MODES:
+            raise ValueError(f"approve must be one of {APPROVAL_MODES}")
+        self.cwd, self.backend, self.mode = cwd, backend, mode
+        self.approver, self.on_event = approver, on_event
+        self.trusted: set = set()          # tools the user answered "always" for
+        self.journal: list = []            # (absolute path, bytes before the change or None) for undo
+        self.refused = 0
+
+    def _describe(self, name: str, args: dict) -> str:
+        if name == "execute":
+            return str(args.get("command", ""))
+        if name in ("write_file", "edit_file", "read_file"):
+            return str(args.get("file_path", ""))
+        return json.dumps(args, default=str)[:300]
+
+    def _needs_approval(self, name: str, args: dict) -> str | None:
+        if self.mode == "all" or name in self.ALWAYS_FREE or name in self.trusted:
+            return None
+        if name == "execute":
+            risk = command_risk(str(args.get("command", "")), self.cwd)
+            return risk or ("runs a shell command" if self.mode == "ask" else None)
+        if self.mode == "ask":
+            return "changes a file" if name in ("write_file", "edit_file") else "calls an outside tool"
+        return None
+
+    def _snapshot(self, name: str, args: dict):
+        if name not in ("write_file", "edit_file") or self.backend is None:
+            return
+        try:
+            path = str(self.backend._resolve_path(str(args.get("file_path", ""))))
+            self.journal.append((path, open(path, "rb").read() if os.path.isfile(path) else None))
+        except Exception:
+            pass
+
+    def _before(self, request):
+        """Returns a refusal ToolMessage, or None to let the call run."""
+        call = request.tool_call
+        name, args = call["name"], call.get("args") or {}
+        detail = self._describe(name, args)
+        why = self._needs_approval(name, args)
+        if why:
+            answer = (self.approver or tty_approver)(name, detail, why)
+            if answer == "always":
+                self.trusted.add(name)
+            if not answer:
+                self.refused += 1
+                if self.on_event:
+                    self.on_event("refused", f"{name}: {detail[:200]}")
+                return ToolMessage(
+                    content=f"[not approved] This call was refused because it {why}. Do not retry it or look for "
+                            "another way to do the same thing. Carry on without it, and if the task cannot be "
+                            "finished without it, say so in your final message.",
+                    name=name, tool_call_id=call["id"], status="error")
+        if self.on_event:
+            self.on_event("tool", f"{name}: {detail[:200]}")
+        self._snapshot(name, args)
+        return None
+
+    def wrap_tool_call(self, request, handler):
+        return self._before(request) or handler(request)
+
+    async def awrap_tool_call(self, request, handler):
+        return self._before(request) or await handler(request)
+
+    def undo(self, mark: int = 0) -> list[str]:
+        """Restore every file changed by write_file/edit_file since journal position `mark`. Shell effects stay."""
+        restored = []
+        while len(self.journal) > mark:
+            path, before = self.journal.pop()
+            if before is None:
+                if os.path.isfile(path):
+                    os.remove(path)
+            else:
+                with open(path, "wb") as f:
+                    f.write(before)
+            restored.append(os.path.relpath(path, self.cwd))
+        return restored
 
 
 # Directory names models tend to invent as a project root when they guess an absolute path.
@@ -433,15 +628,105 @@ def ddg_search(query: str, max_results: int) -> list[dict]:
     return []
 
 
-def make_tools(cwd: str, packs=(), *, search_fn=None, helper=None) -> list:
+def _get_json(url: str, *, headers=None, body=None) -> dict:
+    req = urllib.request.Request(url, headers={"Accept": "application/json", **(headers or {})},
+                                 data=json.dumps(body).encode() if body is not None else None)
+    if body is not None:
+        req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
+def default_search(query: str, max_results: int) -> list[dict]:
+    """Search with the first backend that has a key: Tavily (TAVILY_API_KEY), Brave (BRAVE_API_KEY), else the
+    keyless `ddgs` package, which is fine for trying things out and fails too often for real use."""
+    if os.environ.get("TAVILY_API_KEY"):
+        data = _get_json("https://api.tavily.com/search", body={"query": query, "max_results": max_results},
+                         headers={"Authorization": f"Bearer {os.environ['TAVILY_API_KEY']}"})
+        return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": r.get("content", "")}
+                for r in data.get("results", [])]
+    if os.environ.get("BRAVE_API_KEY"):
+        data = _get_json("https://api.search.brave.com/res/v1/web/search?"
+                         + urllib.parse.urlencode({"q": query, "count": max_results}),
+                         headers={"X-Subscription-Token": os.environ["BRAVE_API_KEY"]})
+        return [{"title": r.get("title", ""), "url": r.get("url", ""), "snippet": r.get("description", "")}
+                for r in (data.get("web") or {}).get("results", [])]
+    return ddg_search(query, max_results)
+
+
+def load_mcp_tools(config, max_chars: int = 6000) -> list:
+    """Tools from MCP servers, as ordinary synchronous tools. Needs: pip install langchain-mcp-adapters
+
+    `config` is a path to (or the dict of) a file in the format the coding CLIs share:
+        {"mcpServers": {"name": {"command": "npx", "args": [...], "env": {...}},
+                        "other": {"url": "https://host/mcp", "headers": {...}, "tools": ["only", "these"]}}}
+    `tools` is an optional allow-list per server: every tool definition is re-sent on every model call, so
+    expose only what the work needs. Results are clipped to `max_chars`. Each call opens its own
+    connection to the server, so servers that keep state between calls are not supported.
+    """
+    try:
+        from langchain_core.tools import StructuredTool
+        from langchain_mcp_adapters.client import MultiServerMCPClient
+    except ImportError as exc:
+        raise RuntimeError("MCP servers need: pip install langchain-mcp-adapters") from exc
+    if not isinstance(config, dict):
+        with open(config) as f:
+            config = json.load(f)
+    servers = config.get("mcpServers", config)
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+
+    def wait(coro, timeout):
+        return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout)
+
+    out = []
+    for server, spec in servers.items():
+        if "command" in spec:
+            conn = {"transport": "stdio", "command": spec["command"], "args": list(spec.get("args", [])),
+                    "env": {**os.environ, **spec.get("env", {})}}
+        else:
+            kind = spec.get("transport") or spec.get("type") or ("sse" if spec["url"].rstrip("/").endswith("/sse") else "http")
+            conn = {"transport": {"http": "streamable_http"}.get(kind, kind), "url": spec["url"]}
+            if spec.get("headers"):
+                conn["headers"] = spec["headers"]
+        allowed = spec.get("tools")
+        for tool in wait(MultiServerMCPClient({server: conn}).get_tools(), 60):
+            if allowed is not None and tool.name not in allowed:
+                continue
+
+            def call(_tool=tool, **kwargs) -> str:
+                try:
+                    result = wait(_tool.ainvoke(kwargs), 180)
+                except Exception as exc:
+                    return f"{_tool.name} failed: {type(exc).__name__}: {exc}"
+                text = result if isinstance(result, str) else json.dumps(result, default=str)
+                return text if len(text) <= max_chars else text[:max_chars] + f"\n[clipped; {len(text)} characters in all]"
+
+            out.append(StructuredTool.from_function(func=call, name=f"{server}_{tool.name}"[:64],
+                                                    description=(tool.description or tool.name)[:400],
+                                                    args_schema=tool.args_schema))
+    return out
+
+
+def make_tools(cwd: str, packs=(), *, search_fn=None, helper=None, on_event=None) -> list:
     """The tool functions for the enabled packs. `helper(brief) -> str` runs a delegate agent."""
     tools = []
+
+    if "plan" in packs:
+        def plan(steps: list[str], done: list[int] = []) -> str:
+            """Record the parts of a multi-part job (`steps`) and which are finished (`done`, 1-based)."""
+            if on_event:
+                on_event("plan", "\n".join(f"  [{'x' if i in done else ' '}] {s}" for i, s in enumerate(steps, 1)))
+            left = [s for i, s in enumerate(steps, 1) if i not in done]
+            return f"{len(steps) - len(left)} of {len(steps)} done" + (f"; next: {left[0]}" if left else "; all done")
+
+        tools.append(plan)
 
     if "web" in packs:
         def web_search(query: str, max_results: int = 5) -> str:
             """Search the web. Returns numbered results: title, URL and a short snippet."""
             try:
-                hits = (search_fn or ddg_search)(query, max(1, min(int(max_results), 10)))
+                hits = (search_fn or default_search)(query, max(1, min(int(max_results), 10)))
             except Exception as exc:
                 return f"search failed: {type(exc).__name__}: {exc}"
             if not hits:
@@ -596,22 +881,27 @@ def build_agent(cwd: str = ".", *, model: str | None = None, effort: str | None 
                 base_url: str | None = None, api_key: str | None = None, system_prompt: str | None = None,
                 reasoning_tail: int | None = 600, lean_tools: bool = True, soft_steps: int = 25,
                 max_steps: int = 150, compact_at: int | None = 30_000, tools=(), extra_tools=(),
-                search_fn=None, project_notes: bool = True, skills=None, delegated: list | None = None):
+                search_fn=None, project_notes: bool = True, skills=None, delegated: list | None = None,
+                approve: str = "all", approver=None, on_event=None, mcp=None, gate: ToolGate | None = None):
     """Return a compiled Deep Agent rooted at `cwd`.
 
     `reasoning_tail` is how many characters of each past reasoning block are re-sent: 600 by default,
     0 to drop reasoning, None to re-send it untouched (required by providers that validate earlier
     reasoning blocks, such as Anthropic models with extended thinking).
-    After `soft_steps` model calls the agent is told to wrap up; at `max_steps` it is stopped.
+    After `soft_steps` model calls in one turn the agent is told to wrap up; at `max_steps` it is stopped.
     `compact_at` is the conversation size in tokens at which old tool output is cleared (the six
     most recent results are kept); None never clears.
-    `tools` names the opt-in packs ("web", "docs", "delegate"); `extra_tools` are your own tool
-    functions (keep each docstring to a line or two: it is re-sent on every call). `search_fn(query, n)`
-    replaces the DuckDuckGo search backend. `system_prompt=None` builds the prompt for the enabled
-    packs. `reasoning_tail`, `lean_tools` and `system_prompt=""` exist so each technique can be
-    switched off to measure what it is worth. `skills` is a list of skill directories inside the
-    project (Agent Skills format, e.g. ["/skills/"]), loaded on demand by Deep Agents. `delegated`,
-    if given, collects the token usage of helper agents.
+    `tools` names the opt-in packs ("web", "docs", "plan", "delegate"); `extra_tools` are your own tool
+    functions (keep each docstring to a line or two: it is re-sent on every call); `mcp` is an MCP
+    server config (path or dict, see load_mcp_tools). `search_fn(query, n)` replaces the search backend.
+    `approve` is "all" (never ask), "auto" (ask before anything that reaches outside the project) or
+    "ask" (ask before every command and change); `approver(tool, detail, why)` answers instead of the
+    terminal and returns True, False or "always". `on_event(kind, text)` receives progress
+    ("tool", "refused", "plan"). `system_prompt=None` builds the prompt for the enabled packs.
+    `reasoning_tail`, `lean_tools` and `system_prompt=""` exist so each technique can be switched off
+    to measure what it is worth. `skills` is a list of skill directories inside the project (Agent
+    Skills format, e.g. ["/skills/"]). `delegated`, if given, collects helper agents' token usage.
+    The agent's ToolGate (approvals, undo journal) is available afterwards as `agent.gate`.
     """
     cwd = os.path.abspath(cwd)
     packs = tuple(p.strip() for p in (tools.split(",") if isinstance(tools, str) else tools) if p.strip())
@@ -622,12 +912,17 @@ def build_agent(cwd: str = ".", *, model: str | None = None, effort: str | None 
         system_prompt = system_prompt_for(packs)
     if system_prompt and project_notes:
         system_prompt += _project_notes(cwd)
+    # virtual_mode roots file-tool paths at `cwd`, so `pkg/module.py` means the same thing to the
+    # file tools as it does to the shell.
+    backend = CompactShell(root_dir=cwd, virtual_mode=True, inherit_env=True, timeout=90)
+    if gate is None:
+        gate = ToolGate(cwd, backend, approve, approver, on_event)
     settings = dict(model=model, effort=effort, base_url=base_url, api_key=api_key, reasoning_tail=reasoning_tail,
                     lean_tools=lean_tools, compact_at=compact_at, search_fn=search_fn, project_notes=project_notes)
 
-    def helper(brief: str) -> str:   # a delegate: same agent, fresh context, no further delegation
-        sub = build_agent(cwd, **settings, tools=tuple(p for p in packs if p != "delegate"),
-                          extra_tools=extra_tools, soft_steps=15, max_steps=40)
+    def helper(brief: str) -> str:   # a delegate: same agent and approvals, fresh context, no further delegation
+        sub = build_agent(cwd, **settings, tools=tuple(p for p in packs if p not in ("delegate", "plan")),
+                          extra_tools=extra_tools, soft_steps=15, max_steps=40, gate=gate)
         messages = sub.invoke({"messages": [{"role": "user", "content": brief}]})["messages"]
         if delegated is not None:
             delegated.append(_usage(messages))
@@ -646,11 +941,8 @@ def build_agent(cwd: str = ".", *, model: str | None = None, effort: str | None 
         max_retries=3,
         **kwargs,
     )
-    # virtual_mode roots file-tool paths at `cwd`, so `pkg/module.py` means the same thing to the
-    # file tools as it does to the shell.
-    backend = CompactShell(root_dir=os.path.abspath(cwd), virtual_mode=True, inherit_env=True, timeout=90)
     middleware = [StepBudget(soft_steps), ModelCallLimitMiddleware(run_limit=max_steps, exit_behavior="end"),
-                  RetryMalformed()]
+                  RetryMalformed(), gate]
     if compact_at:
         # Long sessions: once the conversation passes `compact_at` tokens, blank out old tool output in
         # one large batch (rarely, because every rewrite of history costs a cache miss).
@@ -659,58 +951,190 @@ def build_agent(cwd: str = ".", *, model: str | None = None, effort: str | None 
             placeholder="[old output cleared to save space; run the command again if you need it]")]))
     if reasoning_tail is not None:
         middleware.insert(0, TrimReasoning(reasoning_tail))
-    return create_deep_agent(model=llm, backend=backend, system_prompt=system_prompt, middleware=middleware,
-                             skills=list(skills) if skills else None,
-                             tools=[*make_tools(cwd, packs, search_fn=search_fn, helper=helper), *extra_tools])
+    all_tools = [*make_tools(cwd, packs, search_fn=search_fn, helper=helper, on_event=on_event), *extra_tools,
+                 *(load_mcp_tools(mcp) if mcp else [])]
+    agent = create_deep_agent(model=llm, backend=backend, system_prompt=system_prompt, middleware=middleware,
+                              skills=list(skills) if skills else None, tools=all_tools)
+    agent.gate = gate
+    return agent
 
 
-def run(task: str, cwd: str = ".", *, verify: str | None = None, verify_rounds: int = 2,
-        transcript: str | None = None, **kwargs) -> dict:
-    """Run one task to completion. Returns {"final", "model_calls", "tokens", "verified", "error"}.
+REVIEW_NOTE = (
+    "[review] Before this counts as finished, check it once against what was asked. Re-read the task text and "
+    "every instruction file it points to (do not rely on memory), and for each explicit requirement compare "
+    "your result with the literal wording: file names and formats, edge cases, empty or unusual values, and "
+    "rules about which source or which case takes precedence. Fix whatever does not match and leave alone "
+    "whatever does. Then give the final message.")
+
+
+def _image_block(path: str) -> dict:
+    kind = mimetypes.guess_type(path)[0] or "image/png"
+    with open(path, "rb") as f:
+        return {"type": "image_url", "image_url": {"url": f"data:{kind};base64,{base64.b64encode(f.read()).decode()}"}}
+
+
+class Session:
+    """A conversation with the agent that can span several turns, be saved and resumed, and undo file edits.
+
+        s = Session("path/to/project", tools="web", approve="auto")
+        print(s.send("why does test_api fail?")["final"])
+        print(s.send("fix it")["final"])
+        s.undo()                       # put back the files the last turn changed
+
+    `review_after`: when a turn took at least this many model calls, the agent is sent back once to
+    check its result against the task text before the turn ends. Off (None) by default because it
+    costs tokens: measured at 12, sessions of three or six assignments used about twice the tokens
+    and all 20 passed every assignment, against 46 of 54 sessions without it. Turn it on for long
+    unattended jobs where a missed detail is expensive.
+    `verify` / `verify_rounds`: a shell command that defines "done"; see run().
+    `path`: a file to load the conversation from if it exists, and save it to after every turn.
+    Everything else is passed to build_agent.
+    """
+
+    def __init__(self, cwd: str = ".", *, review_after: int | None = None, verify: str | None = None,
+                 verify_rounds: int = 2, path: str | None = None, **agent_kwargs):
+        self.cwd = os.path.abspath(cwd)
+        self.review_after, self.verify, self.verify_rounds, self.path = review_after, verify, verify_rounds, path
+        self.delegated: list = []
+        self.agent = build_agent(self.cwd, delegated=self.delegated, **agent_kwargs)
+        self.gate: ToolGate = self.agent.gate
+        self.messages: list = []
+        self.interrupted = False
+        self._turn_mark = 0
+        if path and os.path.exists(path):
+            with open(path) as f:
+                self.messages = messages_from_dict(json.load(f)["messages"])
+
+    def _invoke(self, messages: list) -> list:
+        """Run the agent until it stops. Ctrl-C keeps what was completed so far."""
+        try:
+            for state in self.agent.stream({"messages": messages}, stream_mode="values"):
+                messages = state["messages"]
+        except KeyboardInterrupt:
+            self.interrupted = True
+        return messages
+
+    @staticmethod
+    def _calls_since(messages: list, start: int) -> int:
+        return sum(1 for m in messages[start:] if isinstance(m, AIMessage))
+
+    def send(self, text: str, images=()) -> dict:
+        """One turn. Returns {"final", "model_calls", "tokens", "verified", "reviewed", "refused", "error"};
+        `model_calls` and `tokens` are totals for the whole session."""
+        summary = {"final": "", "model_calls": 0, "tokens": {}, "verified": None, "reviewed": False,
+                   "refused": 0, "error": None}
+        previous = os.getcwd()
+        os.chdir(self.cwd)
+        self.interrupted, self._turn_mark, refused_before = False, len(self.gate.journal), self.gate.refused
+        content = [{"type": "text", "text": text}, *map(_image_block, images)] if images else text
+        start = len(self.messages)
+        messages = [*self.messages, HumanMessage(content)]
+        try:
+            messages = self._invoke(messages)
+            if (self.review_after and not self.interrupted
+                    and self._calls_since(messages, start) >= self.review_after):
+                summary["reviewed"] = True
+                messages = self._invoke([*messages, HumanMessage(REVIEW_NOTE)])
+            for attempt in range(self.verify_rounds + 1):
+                if not self.verify or self.interrupted:
+                    break
+                check = subprocess.run(self.verify, shell=True, cwd=self.cwd, capture_output=True, text=True,
+                                       timeout=900)
+                summary["verified"] = check.returncode == 0
+                if summary["verified"] or attempt == self.verify_rounds:
+                    break
+                messages = self._invoke([*messages, HumanMessage(
+                    f"[check failed] `{self.verify}` exited {check.returncode}. End of its output:\n"
+                    f"{(check.stdout + check.stderr)[-3000:]}\nFix this, then stop.")])
+        except Exception as exc:
+            summary["error"] = f"{type(exc).__name__}: {exc}"
+        finally:
+            os.chdir(previous)
+        self.messages = messages
+        last = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
+        if last is not None and len(messages) > start + 1:
+            summary["final"] = last.content if isinstance(last.content, str) else json.dumps(last.content, default=str)
+        if self.interrupted:
+            summary["error"] = summary["error"] or "interrupted"
+        summary["tokens"] = self.tokens()
+        summary["model_calls"] = sum(1 for m in messages if isinstance(m, AIMessage))
+        summary["refused"] = self.gate.refused - refused_before
+        if self.path:
+            self.save(self.path)
+        return summary
+
+    def tokens(self) -> dict:
+        """What the provider billed for this session so far, helpers included."""
+        usage = _usage(self.messages)
+        for extra in self.delegated:
+            for key in usage:
+                usage[key] += extra[key]
+        return usage
+
+    def undo(self) -> list[str]:
+        """Put back the files that write_file/edit_file changed in the last turn. Shell effects are not undone."""
+        return self.gate.undo(self._turn_mark)
+
+    def save(self, path: str) -> None:
+        with open(path, "w") as f:
+            json.dump({"cwd": self.cwd, "messages": messages_to_dict(self.messages)}, f)
+
+
+def run(task: str, cwd: str = ".", *, transcript: str | None = None, images=(), **kwargs) -> dict:
+    """Run one task to completion. Returns {"final", "model_calls", "tokens", "verified", "reviewed",
+    "refused", "error"}.
 
     `tokens` is what the provider billed: input, output, reasoning and total, helpers included.
-    `transcript` is a path to save the conversation to as JSON.
-
-    `verify` is a shell command that defines "done" (a test, a linter, a script that checks the
-    output file). If it exits non-zero after the agent stops, the end of its output is handed back
-    and the agent continues, up to `verify_rounds` times. `verified` is None when no check was given.
+    `transcript` is a path to save the conversation to as readable JSON. `images` are files to show the
+    model with the task (needs a model that accepts images).
+    `verify` is a shell command that defines "done" (a test, a linter, a script that checks the output
+    file). If it exits non-zero after the agent stops, the end of its output is handed back and the agent
+    continues, up to `verify_rounds` times. `verified` is None when no check was given. Use a check whose
+    output says what is wrong.
+    `approve` defaults to "all" here, because nobody is watching a call from code; the command line
+    defaults to "auto". Other keyword arguments are those of Session and build_agent.
     """
-    cwd = os.path.abspath(cwd)
-    previous = os.getcwd()
-    os.chdir(cwd)
-    summary = {"final": "", "model_calls": 0, "tokens": {}, "verified": None, "error": None}
-    delegated: list = []
-    messages = []
     try:
-        agent = build_agent(cwd, delegated=delegated, **kwargs)
-        messages = [HumanMessage(task)]
-        for attempt in range(verify_rounds + 1):
-            messages = agent.invoke({"messages": messages})["messages"]
-            if not verify:
-                break
-            check = subprocess.run(verify, shell=True, cwd=cwd, capture_output=True, text=True, timeout=900)
-            summary["verified"] = check.returncode == 0
-            if summary["verified"] or attempt == verify_rounds:
-                break
-            messages = [*messages, HumanMessage(
-                f"[check failed] `{verify}` exited {check.returncode}. End of its output:\n"
-                f"{(check.stdout + check.stderr)[-3000:]}\nFix this, then stop.")]
-        summary["model_calls"] = sum(1 for m in messages if m.type == "ai")
-        last = messages[-1].content
-        summary["final"] = last if isinstance(last, str) else json.dumps(last, default=str)
+        session = Session(cwd, **kwargs)
     except Exception as exc:
-        summary["error"] = f"{type(exc).__name__}: {exc}"
-    finally:
-        os.chdir(previous)
-    usage = _usage(messages)
-    for extra in delegated:
-        for key in usage:
-            usage[key] += extra[key]
-    summary["tokens"] = usage
+        return {"final": "", "model_calls": 0, "tokens": {}, "verified": None, "reviewed": False, "refused": 0,
+                "error": f"{type(exc).__name__}: {exc}"}
+    summary = session.send(task, images)
     if transcript:
         with open(transcript, "w") as f:
-            json.dump(_dump(messages), f, indent=1)
+            json.dump(_dump(session.messages), f, indent=1)
     return summary
+
+
+def _print_event(kind: str, text: str) -> None:
+    mark = {"tool": "  ·", "refused": "  ✗ refused", "plan": "  plan"}.get(kind, "  " + kind)
+    print(f"{mark} {text}" if kind != "plan" else f"{mark}\n{text}", file=sys.stderr, flush=True)
+
+
+def chat(session: Session) -> int:
+    """A minimal interactive loop. Ctrl-C stops the current turn and keeps the conversation."""
+    print("Interactive session. /undo restores files changed by the last turn, /tokens shows usage, "
+          "/save FILE saves, /exit leaves.", file=sys.stderr)
+    while True:
+        try:
+            line = input("\n> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            return 0
+        if not line:
+            continue
+        if line in ("/exit", "/quit"):
+            return 0
+        if line == "/undo":
+            print("restored: " + (", ".join(session.undo()) or "nothing to undo"))
+        elif line == "/tokens":
+            print(json.dumps(session.tokens()))
+        elif line.startswith("/save "):
+            session.save(line[6:].strip())
+        else:
+            result = session.send(line)
+            print(result["final"] or "")
+            if result["error"]:
+                print(f"[{result['error']}]", file=sys.stderr)
 
 
 def main() -> int:
@@ -721,25 +1145,41 @@ def main() -> int:
     ap.add_argument("--effort")
     ap.add_argument("--json", action="store_true", help="print a JSON summary instead of the final message")
     ap.add_argument("--tools", default=os.environ.get("AGENT_TOOLS", ""),
-                    help="comma-separated tool packs: web, docs, delegate (default: none)")
+                    help="comma-separated tool packs: web, docs, plan, delegate (default: none)")
+    ap.add_argument("--approve", choices=APPROVAL_MODES, default=os.environ.get("AGENT_APPROVE", "auto"),
+                    help="ask: confirm every command and change; auto (default): confirm only what reaches "
+                         "outside the project; all: never ask")
+    ap.add_argument("--chat", action="store_true", help="interactive session")
+    ap.add_argument("--session", help="file to resume the conversation from and save it to")
+    ap.add_argument("--mcp", help="MCP server config file (mcpServers format)")
+    ap.add_argument("--image", action="append", default=[], help="image file to show with the task (repeatable)")
     ap.add_argument("--verify", help="shell command that must exit 0 before the agent may stop")
+    ap.add_argument("--review", action="store_true",
+                    help="on turns of 12+ model calls, send the agent back once to check its work against the task")
     ap.add_argument("--skills", help="comma-separated skill directories inside the project, e.g. /skills/")
     ap.add_argument("--transcript", help="save the conversation to this JSON file")
+    ap.add_argument("--quiet", action="store_true", help="do not print tool activity to stderr")
     ap.add_argument("--keep-reasoning", action="store_true", help="ablation: re-send past reasoning like stock")
     ap.add_argument("--drop-reasoning", action="store_true", help="ablation: re-send no past reasoning at all")
     ap.add_argument("--no-compact", action="store_true", help="ablation: never clear old tool output")
     ap.add_argument("--stock-tools", action="store_true", help="ablation: Deep Agents' default tools and descriptions")
     ap.add_argument("--no-system-prompt", action="store_true", help="ablation: empty system prompt like stock")
     args = ap.parse_args()
-    task = args.task or sys.stdin.read()
+    show = not args.quiet and not args.json and (args.chat or sys.stderr.isatty())
     extra = {"reasoning_tail": None if args.keep_reasoning else 0 if args.drop_reasoning else 600,
              "lean_tools": not args.stock_tools, "tools": args.tools, "verify": args.verify,
-             "transcript": args.transcript, "skills": [x for x in (args.skills or "").split(",") if x] or None}
+             "skills": [x for x in (args.skills or "").split(",") if x] or None,
+             "approve": args.approve, "mcp": args.mcp, "path": args.session,
+             "review_after": 12 if args.review else None, "on_event": _print_event if show else None,
+             "model": args.model, "effort": args.effort}
     if args.no_compact:
         extra["compact_at"] = None
     if args.no_system_prompt:
         extra["system_prompt"] = ""
-    summary = run(task, args.cwd, model=args.model, effort=args.effort, **extra)
+    if args.chat:
+        return chat(Session(args.cwd, **extra))
+    task = args.task or sys.stdin.read()
+    summary = run(task, args.cwd, transcript=args.transcript, images=args.image, **extra)
     print(json.dumps(summary) if args.json else (summary["error"] or summary["final"]))
     return 1 if summary["error"] else 0
 

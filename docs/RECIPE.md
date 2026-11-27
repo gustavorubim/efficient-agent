@@ -24,6 +24,10 @@ expensive because it makes about twice as many calls as the others.
 - **v7** (the current file): v6 plus opt-in tool packs (web, documents, delegate), a `verify` command,
   `AGENTS.md` loading, skills, token accounting and transcripts. With no packs enabled it sends the same
   request as v6 apart from one sentence about the final message.
+- **v8** (the current files, Deep Agents and ADK): v7 plus approval modes, an opt-in review step, a
+  six-line final report, a retry for malformed tool calls, MCP servers, a plan tool, image input, keyed
+  search backends, and sessions with resume, undo and an interactive loop. Measured on all four studies
+  in its default mode (approvals on "auto" with nobody to ask, review off).
 
 ## Results
 
@@ -35,6 +39,8 @@ expensive because it makes about twice as many calls as the others.
 | deepagents-tuned (v5) | 92/96 | 77K | 0.23× (0.19–0.28) | $0.0122 | 9.7 |
 | **deepagents-tuned-v6** | 90/96 | **68K** | **0.21×** (0.16–0.26) | **$0.0074** | 8.7 |
 | deepagents-adk (v6 on Google ADK) | 93/96 | 61K | 0.19× (0.14–0.25) | $0.0068 | 8.2 |
+| **deepagents-v8** | 92/96 | 75K | 0.23× (0.17–0.29) | $0.0086 | 9.1 |
+| **deepagents-adk-v8** | 91/96 | 75K | 0.21× (0.16–0.28) | $0.0081 | 8.8 |
 | codex | 91/96 | 159K | 0.63× (0.47–0.82) | $0.0159 | 7.0 |
 | omp | 92/96 | 167K | 0.61× | $0.0094 | 9.0 |
 | copilot | 93/96 | 258K | 0.78× | $0.0178 | 10.6 |
@@ -53,6 +59,8 @@ v5 produced 6.3K reasoning tokens per task, v6 2.7K.
 | deepagents-tuned-v6, 2 trials | 20/20 | 91K | $0.0144 |
 | **deepagents-v7**, no packs, 2 trials | 20/20 | **88K** | $0.0144 |
 | deepagents-adk (v6 on Google ADK), 2 trials | 18/20 | 75K | $0.0135 |
+| **deepagents-v8**, 2 trials | 18/20 | 96K | $0.0149 |
+| **deepagents-adk-v8**, 2 trials | 19/20 | 76K | $0.0131 |
 | dcode (LangChain's CLI), 2 trials | 19/20 | 342K | $0.0219 |
 | dcode + recipe extension, 2 trials | 20/20 | 173K | $0.0158 |
 | codex | 9/10 | 234K | $0.0395 |
@@ -70,6 +78,8 @@ pack across PowerPoint, Word and Excel, Word policies with a CSV of claims, save
 | deepagents-v7, no packs | 9/10 | 87K | 0.37× | $0.0085 |
 | **deepagents-v7, docs pack** | 10/10 | **81K** | 0.38× | $0.0082 |
 | deepagents-adk (v6 on Google ADK) | 9/10 | 81K | 0.39× | $0.0079 |
+| **deepagents-v8, docs pack** | 10/10 | 74K | 0.36× | $0.0076 |
+| **deepagents-adk-v8**, no packs | 10/10 | 100K | 0.49× | $0.0095 |
 | dcode | 10/10 | 188K | 0.93× | $0.0130 |
 | dcode + recipe extension | 10/10 | 133K | 0.66× | $0.0094 |
 | codex | 10/10 | 141K | 0.74× | $0.0148 |
@@ -88,6 +98,10 @@ are fewer wasted steps to remove.
 | **deepagents-tuned-v6** | 8/9, 186K | 17/18, **0.88M**, **$0.060** |
 | v6 without compaction | 9/9, 119K | 17/18, 0.81M, $0.059 |
 | deepagents-adk (v6 on Google ADK) | 9/9, 144K | 18/18, 0.69M, $0.063 |
+| **deepagents-v8**, 5 trials | 15/15, 173K | 29/30, 0.82M, $0.054 |
+| **deepagents-adk-v8**, 5 trials | 15/15, 183K | 28/30, 0.72M, $0.057 |
+| v8 with `--review`, 5 trials (first cut, see below) | 15/15, 501K | 30/30, 1.47M, $0.093 |
+| ADK v8 with `--review`, 5 trials (first cut) | 15/15, 453K | 30/30, 1.64M, $0.166 |
 | omp | 9/9, 376K | 18/18, 2.9M, $0.137 |
 | copilot | 9/9, 379K | 18/18, 3.8M, $0.208 |
 | claude-code | 9/9, 624K | 18/18, 4.0M, $0.164 |
@@ -114,6 +128,29 @@ resume at all, which exposed a bug now fixed (see 7 below). A check that only sa
 feedback; a check whose output says what is wrong should do better, and that was not measured because
 showing test output here would have leaked the answers. With these counts, 46/48 against 16/18 or v6's
 17/18 is not a reliable difference.
+
+**What v8 changed, measured.** The added features cost about 9% in tokens on the main study against v6
+(ratio 1.09, interval 0.98–1.22; ADK 1.12, 0.96–1.31), which is not a reliable difference, and nothing
+in pass rates. Three things were tried against the weaknesses the earlier studies showed:
+
+- *Stopping on work that misses a detail.* The review step sends the agent back once, on turns of 12 or
+  more model calls, to compare its result with the task text. All 20 reviewed sessions passed every
+  assignment (90 of 90). Without review, across every version and both frameworks, 46 of 54 sessions
+  did (and v8's defaults still missed one assignment in 3 of 20 sessions). That difference is unlikely
+  to be chance. The price is about double the tokens on those sessions, and on mixed single tasks
+  (202K against 96K). So it is opt-in: `--review`. Two cautions: the reviewed runs were made with an
+  early version of the approval gate that also refused harmless commands, which inflates their token
+  counts; and even reviewed, six assignments cost a third of stock Deep Agents (1.5M against 4.6M).
+- *Batching.* A longer prompt rule about issuing several tool calls per turn did not move the ratio
+  (1.04–1.21 tool calls per model call, as before; Codex manages 1.7), so the original wording was
+  restored. Not solved.
+- *Terse reports.* The final message is now up to six lines: what changed, how it was checked, what is
+  undone or uncertain. Output grew from 4.3K to 5.2K tokens a task.
+
+The approval gate in "auto" mode refused 4 commands in the 136 Deep Agents runs and 3 in the 136 ADK runs.
+Its first version refused 151, nearly all wrongly (it read the bodies of scripts as shell commands and
+mis-resolved `cd ..`); replaying those against the corrected classifier, 144 pass and the 7 still refused
+did touch paths outside the project.
 
 ## Techniques, with what each is worth
 
@@ -201,7 +238,7 @@ stopped. The reminder is appended to the request only, so the cached conversatio
 - Past 30K tokens of conversation, old tool output is cleared in one batch, keeping the six latest results.
   With three trials on the marathon it neither helped nor hurt.
 
-### 7. Reliability features (v7)
+### 7. Reliability and safety features (v7, v8)
 
 - **`verify`**: a command that defines "done". If it fails after the agent stops, the end of its output is
   handed back, up to two times. Measured on the marathon (table above): it recovered one of three failing
@@ -211,18 +248,31 @@ stopped. The reminder is appended to the request only, so the cached conversatio
   JSON. Deep Agents then finds no runnable call and ends the run as if finished, with an empty final
   message; this happened in 1 of 28 marathon sessions and in a few earlier runs, stock agent included.
   The agent now repeats the request, up to twice.
+- **`--review`**: see "What v8 changed" above. The one measure here that visibly improved long-session
+  reliability, at about double the tokens.
+- **Approvals** (`--approve ask|auto|all`): every tool call is classified before it runs. "auto" lets
+  ordinary project work through and stops for anything that reaches outside the project (package
+  installs, network commands, `git push`, `sudo`, credentials, writes outside the project); "ask"
+  confirms every command and change; "all" never asks. With nobody to ask, a call that needs approval
+  is refused and the agent is told to carry on without it. This is pattern matching on the command
+  line, a guard against accidents, not a sandbox.
+- **Sessions**: `Session.send()` for several turns, `--session FILE` to save and resume, `undo()` to put
+  back files the last turn edited (shell side effects are not undone), `--chat` for an interactive loop.
 - **`delegate`**: a helper agent with a fresh context for bulk reading; only its answer comes back.
 - **`AGENTS.md`** in the project root is appended to the system prompt; **skills** load on demand.
 
 ## What is not established
 
-- **`delegate`, web tools, skills.** Built and tried by hand; no benchmark numbers. The web tools
-  cannot be benchmarked with the network blocked.
+- **`delegate`, web tools, skills, MCP, the plan tool, image input, chat, resume, undo, "ask" mode.** Built
+  and tried by hand on small cases; no benchmark numbers. The Tavily and Brave search backends, MCP over
+  HTTP, the terminal approval prompt and Ctrl-C during a turn were not exercised at all.
+- **Review with the corrected approval gate, or at a higher threshold** (so that it only fires on long
+  sessions). The cost figures for review are from the first cut.
 - **`verify` with an informative check.** Only a bare pass/fail check was measured.
 - **The malformed-call retry.** Unit-tested; ten sessions ran with it without incident, but the fault is
   too rare to say it was exercised.
-- **v7 on the main study.** That measured v6. v7 without packs was measured on the extended and
-  knowledge sets and the marathon.
+- **Solving more.** No version solves more of the hard sympy issues than stock (13–15 of 18 for every
+  harness). The recipe makes the work cheaper, not smarter.
 - **Sessions beyond about 100 model calls.**
 - **Other models.** Everything here is one small model. A stronger model may need less of the prompt.
 - **Not tried:** a model-controlled output cap on the shell tool (Codex).

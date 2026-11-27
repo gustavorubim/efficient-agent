@@ -25,9 +25,13 @@ Optional tool packs, off by default because every tool definition is re-sent on 
 pip install ddgs "markitdown[pdf,docx,xlsx,pptx]"
 python efficient_deep_agent.py --tools web,docs "which of the contracts in contracts/ renew before the vendor's next price change?"
 python efficient_deep_agent.py --verify "pytest -q" "make the tests pass"
+python efficient_deep_agent.py --chat --approve ask          # interactive, confirm every command
+python efficient_deep_agent.py --approve all --review < long_job.txt   # unattended, check work before stopping
 ```
 
-It runs shell commands on your machine with your permissions and no sandbox.
+It runs shell commands on your machine with your permissions. The default approval mode (`auto`) stops
+for anything that reaches outside the project; that is a guard against accidents, not a sandbox.
+`efficient_adk_agent.py` takes the same options.
 
 ## What the agent can do
 
@@ -37,6 +41,12 @@ It runs shell commands on your machine with your permissions and no sandbox.
 | Search the web, read a page | `--tools web`: `web_search`, `web_fetch` (only the passages matching `find`; full text saved to a file) | off |
 | Read PDF, Word, Excel, PowerPoint, HTML | `--tools docs`: `read_document` (one file or a glob; text saved for `grep`) | off |
 | Hand bulk reading to a helper with a fresh context | `--tools delegate` | off |
+| Show a checklist for multi-part work | `--tools plan` | off |
+| Use tools from MCP servers | `--mcp servers.json` (`mcpServers` format, optional per-server `tools` allow-list) | off |
+| Look at images | `--image file.png` (model must accept images) | off |
+| Ask before risky actions | `--approve auto`: confirm installs, network, `git push`, `sudo`, credentials, writes outside the project. `ask`: confirm every command and change. `all`: never ask | `auto` on the command line, `all` from Python |
+| Several turns, resume, undo | `--chat`, `--session file.json`, `Session.send()` / `.undo()` | off |
+| Check work against the task before stopping | `--review` (long turns only; about double the tokens there) | off |
 | Keep going until a check passes | `--verify "<command>"` | off |
 | Follow project instructions | `AGENTS.md` in the project root | on |
 | Load procedures on demand | `--skills /skills/` (Agent Skills format) | off |
@@ -54,8 +64,10 @@ tens of percent are real; pass-rate differences of a task or two are not.
 | Agent | Solved | Tokens / task | Cost / task |
 |---|---|---|---|
 | Deep Agents, stock | 91/96 | 404K | $0.0192 |
-| **This agent (v6 core)** | 90/96 | **68K** | **$0.0074** |
-| ADK port | 93/96 | 61K | $0.0068 |
+| **This agent, v8 (current file)** | 92/96 | **75K** | **$0.0086** |
+| **ADK agent, v8 (current file)** | 91/96 | **75K** | **$0.0081** |
+| This agent, v6 core (before the v8 features) | 90/96 | 68K | $0.0074 |
+| ADK agent, v6 core | 93/96 | 61K | $0.0068 |
 | Codex CLI | 91/96 | 159K | $0.0159 |
 | omp | 92/96 | 167K | $0.0094 |
 | Copilot CLI | 93/96 | 258K | $0.0178 |
@@ -66,8 +78,9 @@ tens of percent are real; pass-rate differences of a task or two are not.
 | Agent | Solved | Tokens / task | Cost / task |
 |---|---|---|---|
 | Deep Agents, stock | 9/10 | 418K | $0.0261 |
-| **This agent (v7, no packs)** | 20/20 | **88K** | $0.0144 |
-| ADK port | 18/20 | 75K | $0.0135 |
+| **This agent, v8** | 18/20 | **96K** | $0.0149 |
+| **ADK agent, v8** | 19/20 | **76K** | $0.0131 |
+| This agent, v7 / ADK agent, v6 | 20/20 / 18/20 | 88K / 75K | $0.0144 / $0.0135 |
 | `dcode`, stock | 19/20 | 342K | $0.0219 |
 | `dcode` + this recipe | 20/20 | 173K | $0.0158 |
 | Codex CLI / omp / Copilot CLI / Claude Code | 9–10 of 10 | 234K / 254K / 416K / 434K | $0.020–$0.045 |
@@ -77,20 +90,23 @@ tens of percent are real; pass-rate differences of a task or two are not.
 | Agent | Solved | Tokens / task | Cost / task |
 |---|---|---|---|
 | Deep Agents, stock | 10/10 | 190K | $0.0136 |
-| **This agent, `--tools docs`** | 10/10 | **81K** | $0.0082 |
-| This agent, no packs | 9/10 | 87K | $0.0085 |
-| ADK port | 9/10 | 81K | $0.0079 |
+| **This agent, v8, `--tools docs`** | 10/10 | **74K** | $0.0076 |
+| **ADK agent, v8**, no packs | 10/10 | 100K | $0.0095 |
+| This agent, v7: `--tools docs` / no packs | 10/10 / 9/10 | 81K / 87K | $0.0082 / $0.0085 |
 | `dcode`, stock | 10/10 | 188K | $0.0130 |
 | `dcode` + this recipe | 10/10 | 133K | $0.0094 |
 | Codex CLI / omp / Copilot CLI / Claude Code | 10/10 each | 141K / 174K / 250K / 384K | $0.013–$0.027 |
 
-**Long sessions: six unrelated assignments in one conversation, 3 runs**
+**Long sessions: six unrelated assignments in one conversation** (3 runs each; 5 for the v8 rows)
 
 | Agent | Assignments passed | Tokens / session | Cost / session |
 |---|---|---|---|
 | Deep Agents, stock | 18/18 | 4.6M | $0.131 |
-| **This agent (v6 core)** | 17/18 | **0.88M** | **$0.060** |
-| ADK port | 18/18 | 0.69M | $0.063 |
+| **This agent, v8** | 29/30 | **0.82M** | **$0.054** |
+| **ADK agent, v8** | 28/30 | **0.72M** | **$0.057** |
+| This agent, v8 with `--review` | 30/30 | 1.47M | $0.093 |
+| ADK agent, v8 with `--review` | 30/30 | 1.64M | $0.166 |
+| This agent, v6 core / ADK agent, v6 core | 17/18 / 18/18 | 0.88M / 0.69M | $0.060 / $0.063 |
 | omp | 18/18 | 2.9M | $0.137 |
 | Copilot CLI | 18/18 | 3.8M | $0.208 |
 | Claude Code | 18/18 | 4.0M | $0.164 |
@@ -98,10 +114,20 @@ tens of percent are real; pass-rate differences of a task or two are not.
 
 ## Read these before relying on it
 
-- **Long sessions cost a little reliability.** Across twelve multi-assignment sessions (three or six
-  assignments each, with and without compaction) the agent missed one assignment in three of them, each
-  time reporting it as done when a hidden test disagreed. The other
-  harnesses spent three to seven times the tokens and missed almost nothing.
+- **On long sessions, use `--review` when a missed detail is expensive.** Without it, about one
+  multi-assignment session in six ends with one assignment that a hidden test rejects (46 of 54 sessions
+  clean, across all versions and both frameworks), each time reported as done. With it, all 20 sessions
+  were clean, at about double the tokens, which is still a third of stock Deep Agents. It is off by
+  default because on mid-sized single tasks it doubles the cost for no measured gain. The review numbers
+  come from a first cut whose approval gate also refused harmless commands, so their token counts are
+  somewhat inflated.
+- **It does not solve more than the others.** On the six hard sympy issues every harness, this one
+  included, solved 13 to 15 of 18. The recipe makes work cheaper, not smarter.
+- **It does not batch tool calls** (1.1 per model call; Codex manages 1.7). A stronger prompt rule did
+  not change that.
+- **Approvals are pattern matching, not a sandbox.** `auto` refused 7 commands in 272 benchmark runs and
+  none of the tasks needed them. A determined or unusual command can get past it; for code you do not
+  trust, use a container.
 - **`--verify` helps only as much as the check explains.** Measured on the same long sessions with a check
   that reported nothing but which assignments pass: 46 of 48 assignments passed with it, 16 of 18 without,
   which is not a reliable difference. The check was needed in four of 16 sessions and rescued one; in two
@@ -112,7 +138,9 @@ tens of percent are real; pass-rate differences of a task or two are not.
   those libraries are not there.
 - **Web tools are tested by hand only.** The benchmark blocks the network. `web_search` uses a keyless
   backend that fails intermittently; plug in your own with `search_fn=` for real use.
-- **`delegate`, skills and `AGENTS.md` loading are built and smoke-tested, not measured.**
+- **Built and tried by hand, not benchmarked:** `delegate`, skills, `AGENTS.md` loading, MCP (stdio servers
+  only), the plan tool, image input, chat, session resume, undo and `ask` mode. **Not exercised at all:** the
+  Tavily and Brave search backends, MCP over HTTP, the terminal approval prompt, Ctrl-C during a turn.
 - **Malformed tool calls are retried.** This model sometimes emits tool arguments that are not valid JSON,
   which made Deep Agents end the run early with an empty answer. The agent now asks again, up to twice.
 - **One model.** Every number is from one small model. Re-measure after switching (the tuning skill does this).
@@ -122,8 +150,8 @@ tens of percent are real; pass-rate differences of a task or two are not.
 ## Contents
 
 ```
-efficient_deep_agent.py        the agent (version 7); standalone
-efficient_adk_agent.py         the same recipe on Google ADK (core tools only)
+efficient_deep_agent.py        the agent on LangChain Deep Agents (version 8); standalone, one file
+efficient_adk_agent.py         the same agent on Google ADK (version 8); standalone, one file
 dcode/
   efficient/extension.py       Deep Agents Code extension: middleware + tools
   efficient/efficient_deep_agent.py   copy the extension imports from
