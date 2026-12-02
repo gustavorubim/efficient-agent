@@ -240,4 +240,9 @@ docs/
   4-prime-style-adk.md
   RECIPE.md                    what was learned, with the measurements behind each technique
   benchmark.svg                the figure in "How it compares"; it follows the reader's light or dark setting
+LICENSE                        MIT
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
