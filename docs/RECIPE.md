@@ -288,8 +288,8 @@ stopped. The reminder is appended to the request only, so the cached conversatio
 
 `efficient_adk_kernel_agent.py` is the ADK agent rebuilt in the style of Prime Intellect's Prime Agent:
 one tool, `python`, which runs cells in a session that lives for the whole conversation. `sh`, `read`, `edit`
-and `write` are ordinary functions in it, and `check(cmd, report)` or `done(report)` ends the run, so no model
-call is spent only on writing the report. The prompt rules, reasoning tail, step reminder, compaction and
+and `write` are ordinary functions in it, and `check(cmd, report)` or `done(report)` ends the run with the
+report. The prompt rules, reasoning tail, step reminder, compaction and
 retry are v8's. Not ported: tool packs, MCP, sessions with undo, review, verify. Not copied from Prime Agent:
 prompts, skills and memory that the agent edits itself, and recursive sub-agents.
 
@@ -307,10 +307,15 @@ It is published next to the two four-tool agents as a third option, with its own
 | Marathon, 6 assignments | 28/30, 0.72M, $0.057 (5 trials) | 17/18, 0.78M, $0.070 (3 trials) | |
 
 - **It saves tokens only on short coding tasks** (0.69×; 0.73× again in a side-by-side run of the same 26
-  tasks). On the main study 92 of 96 runs ended through `check` or `done`. A model call does 1.5 to 1.8
-  operations on short and mid-sized coding tasks, against 1.05 tool calls in the four-tool agent; on the
-  sympy issues it does 1.0. (A check counts once here. The agent's own `ops` record also counts the
-  command a check runs under `sh`, which reads as 1.4–1.9.)
+  tasks). The saving comes from doing more per model call: a short task takes 4.8 model calls against 6.2,
+  and a call does 1.5 to 1.8 operations on short and mid-sized coding tasks, against 1.05 tool calls in the
+  four-tool agent; on the sympy issues it does 1.0. (A check counts once here. The agent's own `ops`
+  record also counts the command a check runs under `sh`, which reads as 1.4–1.9.)
+- **The ending saves little here.** 92 of 96 runs ended through `check`. In 70 of them the cell before had
+  already run the test and seen it pass, so the last model call only ran the check again and delivered the
+  report: it took the place of the report-only call instead of removing it. The ending saved a call in
+  about 20 runs. (An earlier version of this section credited the ending with part of the saving. Reading
+  the cell before each final check does not support that.)
 - **Nothing reliable elsewhere.** Hard issues, knowledge work and six-assignment sessions show no difference,
   and on the unseen set two build-style tasks cost two to three times as much: long code cells that fail and
   are rewritten stay in the conversation, and output tokens doubled.
@@ -322,8 +327,9 @@ It is published next to the two four-tool agents as a third option, with its own
   arbitrary Python is not.
 - **Solve rates are the same everywhere** within what these task counts can show.
 
-The part that could carry over to the four-tool agents is the ending: letting the last check finish the
-run. That can be given to them as an optional argument on the shell tool; it has not been built.
+The ending was since built for the four-tool ADK agent as an experimental option and measured. It removed
+a model call in most runs but cut tokens only on small tasks that have a test suite, about 6% over the main
+study, so it is not in this package.
 
 Two earlier cuts are kept in the benchmark runs as `deepagents-adk-kernel-a` (a 4,000-character clip that
 also cut file reads, so the model re-read files in pieces) and `-b` (cells and commands allowed to run for
@@ -343,9 +349,8 @@ ten minutes).
   harness). The recipe makes the work cheaper, not smarter.
 - **Sessions beyond about 100 model calls.**
 - **Other models.** Everything here is one small model. A stronger model may need less of the prompt.
-- **Not tried:** a model-controlled output cap on the shell tool (Codex); a "finish if this command passes"
-  argument on the shell tool of the four-tool agents; clearing old output at 15K tokens; an independent
-  critic call in place of the self-review; reasoning effort below "max".
+- **Not tried:** a model-controlled output cap on the shell tool (Codex); clearing old output at 15K
+  tokens; an independent critic call in place of the self-review; reasoning effort below "max".
 
 ## Using it
 

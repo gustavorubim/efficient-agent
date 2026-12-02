@@ -56,7 +56,7 @@ at anything you care about.
 | What comes back | Only what the cell prints and the value of its last expression, clipped to 4,000 characters (head and tail kept). File text from `read()` is not clipped. A value kept in a variable costs nothing. |
 | Errors | One line (`Type: message (cell line N)`), plus the edits the cell had already applied, so they are not repeated. |
 | A cell that runs too long | Interrupted after 300 seconds. If it does not stop, the session is restarted and the model is told its variables are gone. |
-| Ending without a report call | When `check` passes or `done` is called, that tool result is the last event of the turn (ADK's `skip_summarization`), so no model call is spent only on writing the report. |
+| Ending on the check | When `check` passes or `done` is called, that tool result is the last event of the turn (ADK's `skip_summarization`), and the run ends there with the report. This saves a model call only when the check is the model's first verification, which it was in about one run in five. |
 
 The rest is the ADK agent's: the economy rules in the prompt, the 600-character reasoning tail, the
 reminder at 25 model calls and the stop at 150, clearing of old output past about 30K tokens, the retry
@@ -83,10 +83,14 @@ the ADK agent, paired per task, with a 95% interval. Below 1 means fewer.
 Against stock Deep Agents it used 0.15× the tokens on the coding study (0.11–0.19).
 
 - **The saving is on short coding tasks only.** It repeated when the same 26 tasks were run side by side
-  (0.73×, 0.60–0.86). Two things produce it. 92 of 96 runs ended through `check` or `done`, with no model
-  call spent on the report, which is 18–19% of the four-tool agent's tokens on such a task. And a model
-  call does 1.5 to 1.8 operations on short and mid-sized coding tasks, against 1.05 tool calls in the
-  four-tool agent. On the sympy issues it does 1.0, which is why nothing is saved there.
+  (0.73×, 0.60–0.86). It comes from doing more per model call: a short task takes 4.8 model calls against
+  6.2, and a call does 1.5 to 1.8 operations on short and mid-sized coding tasks, against 1.05 tool calls
+  in the four-tool agent. On the sympy issues it does 1.0, which is why nothing is saved there.
+- **The ending adds little.** 92 of 96 runs ended through `check`. In 70 of them the model had already run
+  the test in the cell before and seen it pass, so its last call only ran the check again and delivered
+  the report: that call takes the place of the report-only call and does not remove it. (An earlier
+  version of this guide named the ending as one of two causes of the saving. Reading the cell before each
+  final check does not support that.)
 - **The unseen set is the fair test**, because the prompt was tuned on eight tasks of the coding study.
   There it used more tokens. Two build-style tasks cost two to three times as much: a long cell that
   fails is rewritten, and both versions stay in the conversation.
