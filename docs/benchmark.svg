@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 432" width="880" height="432" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" role="img" aria-labelledby="t d">
+<title id="t">Same share of tasks solved, a fraction of the tokens</title>
+<desc id="d">For eight agent harnesses on one model: the share of 96 coding runs solved, with a 95% interval, and the mean tokens used per task. Prime-style ADK agent: 91 of 96 solved, 70K tokens. Deep Agents agent (v8): 92 of 96 solved, 75K tokens. ADK agent (v8): 91 of 96 solved, 75K tokens. Codex CLI: 91 of 96 solved, 159K tokens. omp: 92 of 96 solved, 167K tokens. Copilot CLI: 93 of 96 solved, 258K tokens. Claude Code: 92 of 96 solved, 358K tokens. Deep Agents, stock: 91 of 96 solved, 404K tokens.</desc>
+<style>.surface{fill:#ffffff;stroke:rgba(11,11,11,0.10)} .ink{fill:#191919} .ink2{fill:#666666} .grid{stroke:#e7e7e7} .axis{stroke:#c2c2c2} .ours{fill:#257de0} .ours-line{stroke:#257de0} .other{fill:#8a8a8a} .other-line{stroke:#8a8a8a} .ring{stroke:#ffffff} @media (prefers-color-scheme: dark) { .surface{fill:#191919;stroke:rgba(255,255,255,0.10)} .ink{fill:#efefef} .ink2{fill:#9c9c9c} .grid{stroke:#303030} .axis{stroke:#474747} .ours{fill:#338ced} .ours-line{stroke:#338ced} .other{fill:#7a7a7a} .other-line{stroke:#7a7a7a} .ring{stroke:#191919} }</style>
+<rect class="surface" x="0.5" y="0.5" width="879" height="431" rx="8"/>
+<text class="ink" x="24" y="38" font-size="17" font-weight="600">Same share of tasks solved, a fraction of the tokens</text>
+<text class="ink2" x="24" y="60" font-size="12.5">32 coding tasks, 3 runs each, every harness on the same model (deepseek-v4.1-flash at max reasoning effort)</text>
+<rect class="ours" x="24" y="76" width="10" height="10" rx="2"/>
+<text class="ink2" x="40" y="85" font-size="12">This package</text>
+<rect class="other" x="136" y="76" width="10" height="10" rx="2"/>
+<text class="ink2" x="152" y="85" font-size="12">Other harnesses</text>
+<text class="ink" x="226" y="116" font-size="12.5" font-weight="600">Runs solved, of 96</text>
+<text class="ink2" x="348" y="116" font-size="12">(95% interval)</text>
+<text class="ink" x="532" y="116" font-size="12.5" font-weight="600">Tokens per task</text>
+<line class="grid" x1="226.0" y1="130" x2="226.0" y2="384" stroke-width="1"/>
+<text class="ink2" x="226.0" y="400" font-size="11" text-anchor="middle" style="font-variant-numeric: tabular-nums">80%</text>
+<line class="grid" x1="326.0" y1="130" x2="326.0" y2="384" stroke-width="1"/>
+<text class="ink2" x="326.0" y="400" font-size="11" text-anchor="middle" style="font-variant-numeric: tabular-nums">90%</text>
+<line class="grid" x1="426.0" y1="130" x2="426.0" y2="384" stroke-width="1"/>
+<text class="ink2" x="426.0" y="400" font-size="11" text-anchor="middle" style="font-variant-numeric: tabular-nums">100%</text>
+<line class="axis" x1="532" y1="130" x2="532" y2="384" stroke-width="1"/>
+<text class="ink" x="24" y="151.5" font-size="13">Prime-style ADK agent</text>
+<line class="ours-line" x1="309.8" y1="147.0" x2="403.6" y2="147.0" stroke-width="2" stroke-linecap="round"/>
+<circle class="ours ring" cx="373.9" cy="147.0" r="5" stroke-width="2"/>
+<text class="ink2" x="440" y="151.5" font-size="12" style="font-variant-numeric: tabular-nums">91/96</text>
+<path class="ours" d="M532,140.0 h42.7 a4,4 0 0 1 4,4 v6 a4,4 0 0 1 -4,4 h-42.7 z"/>
+<text class="ink" x="585.7" y="151.5" font-size="12">70K</text>
+<text class="ink" x="24" y="181.5" font-size="13">Deep Agents agent (v8)</text>
+<line class="ours-line" x1="323.7" y1="177.0" x2="409.7" y2="177.0" stroke-width="2" stroke-linecap="round"/>
+<circle class="ours ring" cx="384.3" cy="177.0" r="5" stroke-width="2"/>
+<text class="ink2" x="440" y="181.5" font-size="12" style="font-variant-numeric: tabular-nums">92/96</text>
+<path class="ours" d="M532,170.0 h45.8 a4,4 0 0 1 4,4 v6 a4,4 0 0 1 -4,4 h-45.8 z"/>
+<text class="ink" x="588.8" y="181.5" font-size="12">75K</text>
+<text class="ink" x="24" y="211.5" font-size="13">ADK agent (v8)</text>
+<line class="ours-line" x1="309.8" y1="207.0" x2="403.6" y2="207.0" stroke-width="2" stroke-linecap="round"/>
+<circle class="ours ring" cx="373.9" cy="207.0" r="5" stroke-width="2"/>
+<text class="ink2" x="440" y="211.5" font-size="12" style="font-variant-numeric: tabular-nums">91/96</text>
+<path class="ours" d="M532,200.0 h46.1 a4,4 0 0 1 4,4 v6 a4,4 0 0 1 -4,4 h-46.1 z"/>
+<text class="ink" x="589.1" y="211.5" font-size="12">75K</text>
+<text class="ink" x="24" y="251.5" font-size="13">Codex CLI</text>
+<line class="other-line" x1="309.8" y1="247.0" x2="403.6" y2="247.0" stroke-width="2" stroke-linecap="round"/>
+<circle class="other ring" cx="373.9" cy="247.0" r="5" stroke-width="2"/>
+<text class="ink2" x="440" y="251.5" font-size="12" style="font-variant-numeric: tabular-nums">91/96</text>
+<path class="other" d="M532,240.0 h102.1 a4,4 0 0 1 4,4 v6 a4,4 0 0 1 -4,4 h-102.1 z"/>
+<text class="ink" x="645.1" y="251.5" font-size="12">159K</text>
+<text class="ink" x="24" y="281.5" font-size="13">omp</text>
+<line class="other-line" x1="323.7" y1="277.0" x2="409.7" y2="277.0" stroke-width="2" stroke-linecap="round"/>
+<circle class="other ring" cx="384.3" cy="277.0" r="5" stroke-width="2"/>
+<text class="ink2" x="440" y="281.5" font-size="12" style="font-variant-numeric: tabular-nums">92/96</text>
+<path class="other" d="M532,270.0 h107.5 a4,4 0 0 1 4,4 v6 a4,4 0 0 1 -4,4 h-107.5 z"/>
+<text class="ink" x="650.5" y="281.5" font-size="12">167K</text>
+<text class="ink" x="24" y="311.5" font-size="13">Copilot CLI</text>
+<line class="other-line" x1="338.1" y1="307.0" x2="415.3" y2="307.0" stroke-width="2" stroke-linecap="round"/>
+<circle class="other ring" cx="394.7" cy="307.0" r="5" stroke-width="2"/>
+<text class="ink2" x="440" y="311.5" font-size="12" style="font-variant-numeric: tabular-nums">93/96</text>
+<path class="other" d="M532,300.0 h167.9 a4,4 0 0 1 4,4 v6 a4,4 0 0 1 -4,4 h-167.9 z"/>
+<text class="ink" x="710.9" y="311.5" font-size="12">258K</text>
+<text class="ink" x="24" y="341.5" font-size="13">Claude Code</text>
+<line class="other-line" x1="323.7" y1="337.0" x2="409.7" y2="337.0" stroke-width="2" stroke-linecap="round"/>
+<circle class="other ring" cx="384.3" cy="337.0" r="5" stroke-width="2"/>
+<text class="ink2" x="440" y="341.5" font-size="12" style="font-variant-numeric: tabular-nums">92/96</text>
+<path class="other" d="M532,330.0 h234.7 a4,4 0 0 1 4,4 v6 a4,4 0 0 1 -4,4 h-234.7 z"/>
+<text class="ink" x="777.7" y="341.5" font-size="12">358K</text>
+<text class="ink" x="24" y="371.5" font-size="13">Deep Agents, stock</text>
+<line class="other-line" x1="309.8" y1="367.0" x2="403.6" y2="367.0" stroke-width="2" stroke-linecap="round"/>
+<circle class="other ring" cx="373.9" cy="367.0" r="5" stroke-width="2"/>
+<text class="ink2" x="440" y="371.5" font-size="12" style="font-variant-numeric: tabular-nums">91/96</text>
+<path class="other" d="M532,360.0 h265.2 a4,4 0 0 1 4,4 v6 a4,4 0 0 1 -4,4 h-265.2 z"/>
+<text class="ink" x="808.2" y="371.5" font-size="12">404K</text>
+</svg>
