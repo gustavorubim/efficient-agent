@@ -22,8 +22,10 @@ call, and its last model call only writes the report. Here:
                                   search, read, edit and test in one model call, with loops.
 2. Values stay out of the context. Only what a cell prints comes back, clipped. Anything assigned to a
                                   variable is kept in the session and costs nothing until printed.
-3. Finishing costs no extra call. `check(cmd, report)` runs the final check and, if it exits 0, ends the
-                                  run with the report; `done(report)` ends it directly.
+3. The check can end the run.     `check(cmd, report)` runs the final check and, if it exits 0, ends the
+                                  run with the report; `done(report)` ends it directly. That saves a
+                                  model call only when the check is the first verification. In the
+                                  benchmark the model usually tested first, so it did in one run in five.
 4. One tool definition.           The helpers are described once in the system prompt.
 
 Measured against efficient_adk_agent.py on the same four studies (one model): the same tasks solved;
