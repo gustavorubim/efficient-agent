@@ -27,10 +27,7 @@ says when to pick it.
 On the same model and the same tasks, these agents solve about as many tasks as Codex CLI, Claude Code,
 Copilot CLI, omp and stock Deep Agents, and use between a half and a fifth of the tokens.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmark-dark.svg">
-  <img src="docs/benchmark-light.svg" width="880" alt="Eight harnesses on one model, 32 coding tasks run three times each. Every harness solved 91 to 93 of the 96 runs, and the 95% intervals all overlap. Tokens per task: 70K to 75K for the three agents of this package, 159K for Codex CLI, 167K for omp, 258K for Copilot CLI, 358K for Claude Code and 404K for stock Deep Agents.">
-</picture>
+![Eight harnesses on one model, 32 coding tasks run three times each. Every harness solved 91 to 93 of the 96 runs, and the 95% intervals all overlap. Tokens per task: 70K to 75K for the three agents of this package, 159K for Codex CLI, 167K for omp, 258K for Copilot CLI, 358K for Claude Code and 404K for stock Deep Agents.](docs/benchmark.svg)
 
 | Harness | Solved, three task sets together | Coding | Unseen mixed work | Office files | Six assignments in one session | Tokens per coding task |
 |---|---|---|---|---|---|---|
@@ -242,5 +239,5 @@ docs/
   3-adk-port.md
   4-prime-style-adk.md
   RECIPE.md                    what was learned, with the measurements behind each technique
-  benchmark-light.svg          the figure in "How it compares" (benchmark-dark.svg for dark themes)
+  benchmark.svg                the figure in "How it compares"; it follows the reader's light or dark setting
 ```
