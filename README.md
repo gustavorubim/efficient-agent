@@ -22,6 +22,44 @@ says when to pick it.
 | Try the one-tool, Prime-style agent | `efficient_adk_kernel_agent.py`, [docs/4-prime-style-adk.md](docs/4-prime-style-adk.md) |
 | Understand why it is built this way | [docs/RECIPE.md](docs/RECIPE.md) |
 
+## How it compares
+
+On the same model and the same tasks, these agents solve about as many tasks as Codex CLI, Claude Code,
+Copilot CLI, omp and stock Deep Agents, and use between a half and a fifth of the tokens.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmark-dark.svg">
+  <img src="docs/benchmark-light.svg" width="880" alt="Eight harnesses on one model, 32 coding tasks run three times each. Every harness solved 91 to 93 of the 96 runs, and the 95% intervals all overlap. Tokens per task: 70K to 75K for the three agents of this package, 159K for Codex CLI, 167K for omp, 258K for Copilot CLI, 358K for Claude Code and 404K for stock Deep Agents.">
+</picture>
+
+| Harness | Solved, three task sets together | Coding | Unseen mixed work | Office files | Six assignments in one session | Tokens per coding task |
+|---|---|---|---|---|---|---|
+| **Deep Agents agent (v8)** | 120 of 126: 95% (90–98) | 92 of 96 | 18 of 20 | 10 of 10 | 29 of 30 | **75K** |
+| **ADK agent (v8)** | 120 of 126: 95% (90–98) | 91 of 96 | 19 of 20 | 10 of 10 | 28 of 30 | **75K** |
+| **Prime-style ADK agent** | 121 of 126: 96% (91–98) | 91 of 96 | 20 of 20 | 10 of 10 | 17 of 18 | **70K** |
+| Codex CLI | 110 of 116: 95% (89–98) | 91 of 96 | 9 of 10 | 10 of 10 | 16 of 18 | 159K |
+| omp | 112 of 116: 97% (91–99) | 92 of 96 | 10 of 10 | 10 of 10 | 18 of 18 | 167K |
+| Copilot CLI | 113 of 116: 97% (93–99) | 93 of 96 | 10 of 10 | 10 of 10 | 18 of 18 | 258K |
+| Claude Code | 112 of 116: 97% (91–99) | 92 of 96 | 10 of 10 | 10 of 10 | 18 of 18 | 358K |
+| Deep Agents, stock | 110 of 116: 95% (89–98) | 91 of 96 | 9 of 10 | 10 of 10 | 18 of 18 | 404K |
+
+- **Solved** means the task's hidden or restored tests pass after the agent stops. The three task sets are
+  32 coding tasks run three times, 10 mixed tasks that no agent was tuned on, and 5 office-file tasks run
+  twice. The range in brackets is a 95% interval.
+- **No harness is better or worse at solving.** Every pair of intervals overlaps, and on the six hard
+  issues in the coding set every harness solved 13 to 15 of 18. What differs is the cost: other harnesses
+  use two to five times the tokens on the coding tasks and about four to eight times on six-assignment
+  sessions.
+- **Long sessions are the one place these agents trail.** The two four-tool agents missed one and two
+  assignments in 30, and the Prime-style agent one in 18, where four of the five other harnesses missed
+  none in 18. `--review` closed that gap (30 of 30) at about double the tokens.
+- **One model for every harness:** `deepseek/deepseek-v4.1-flash-1017` at max reasoning effort, through
+  OpenRouter, with internet lookups blocked. The other tools are built for their vendors' models, so this
+  compares harnesses on one small model, not products at their best.
+
+Tokens, cost and earlier versions for each task set are under [Measured](#measured). The method is in
+[docs/RECIPE.md](docs/RECIPE.md).
+
 ## Quick start
 
 ```bash
@@ -204,4 +242,5 @@ docs/
   3-adk-port.md
   4-prime-style-adk.md
   RECIPE.md                    what was learned, with the measurements behind each technique
+  benchmark-light.svg          the figure in "How it compares" (benchmark-dark.svg for dark themes)
 ```
